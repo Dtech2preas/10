@@ -103,6 +103,13 @@ object JarvisSession : AgentListener {
             }
             orchestrator = AgentOrchestrator(appCtx, memory, appMemory, client, commands, termux, this)
             proactive = ProactiveEngine(appCtx, memory, client, commands)
+            com.jonas.x24.services.x24AccessibilityService.onScreenTriggerMatched = { note, appLabel ->
+                scope.launch {
+                    postLocalAssistantMessage("Heads up ($appLabel): $note", speakIfEnabled = true)
+                }
+            }
+            val (apps, ctrls) = appMemory.getStats()
+            DiagnosticLog.log("SYS", "Session ready | learned=$apps apps/$ctrls buttons | notes=${memory.getMemoryNotes().size}")
             initialized = true
         }
     }
@@ -133,6 +140,29 @@ object JarvisSession : AgentListener {
 
         lastInteractionAt = System.currentTimeMillis()
         voice.stop()
+
+        // Fast zero-token local voice shortcuts (<50ms, $0) when no screenshot is attached
+        if (!attachScreenshot && preloadedScreenshotBase64.isNullOrBlank()) {
+            val ctx = appContextRef
+            if (ctx != null) {
+                val quickReply = QuickCommands.tryHandle(
+                    context = ctx,
+                    rawText = clean,
+                    commands = commands,
+                    appMemory = appMemory,
+                    isRunning = isRunning,
+                    onCancel = { cancelRun() }
+                )
+                if (quickReply != null) {
+                    DiagnosticLog.log("FAST", "\"$clean\" -> $quickReply")
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    postLocalAssistantMessage(quickReply, speakIfEnabled = true)
+                    return
+                }
+            }
+        }
+
         // Prevent two turns from fighting over the screen at the same time
         // Keep foreground service alive while replacing the job to avoid ForegroundServiceDidNotStartInTimeException
         if (isRunning) {

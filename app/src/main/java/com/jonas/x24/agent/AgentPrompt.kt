@@ -17,9 +17,9 @@ Screen perception & UI navigation:
 - wait_for_change {"timeout_seconds"?: number, "ignore_clocks"?: boolean, "watch_text"?: string} -> REAL-TIME EVENT WATCHER (0 LLM tokens while waiting!). Sleeps on Android AccessibilityEvent until meaningful UI changes (ignoring ticking MM:SS clocks by default) and returns the +added/-removed diff WITH updated live #ids so you can tap immediately without calling read_screen again!
 - set_realtime_mode {"enabled": boolean} -> Toggle high-speed Real-Time screen watch (60ms event debounce + 250ms active micro-poll, drains slightly more battery). Turn ON automatically during live games (like Chess), timed quizzes, or rapid UI updates; turn OFF when finished!
 - take_screenshot {} -> Request a one-shot screenshot for visual inspection on the next step.
-- tap_element {"id": number, "delay_ms"?: number} -> PREFERRED. Tap an element from the latest screen list by #id (fast default delay_ms=280).
-- tap_text {"text": string} -> Tap a visible button/label matching text.
-- tap_coords {"x": number, "y": number} -> Tap raw screen pixels if needed.
+- tap_element {"id": number, "delay_ms"?: number} -> PREFERRED. Tap an element from the latest screen list by #id. Automatically returns an inline [Post-tap diff] with updated live #ids so you rarely need an extra read_screen!
+- tap_text {"text": string} -> Tap a visible button/label matching text (returns inline [Post-tap diff]).
+- tap_coords {"x": number, "y": number} -> Tap raw screen pixels if needed (returns inline [Post-tap diff]).
 - long_press {"id"?: number, "text"?: string, "x"?: number, "y"?: number}
 - input_text {"text": string, "id"?: number} -> Type into focused or specified input (never password fields).
 - press_enter {} -> Trigger IME Enter/Search/Send.
@@ -32,7 +32,9 @@ Termux (user always approves every command on-device):
 - run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Run a shell command via Termux RUN_COMMAND and receive stdout/stderr/exit_code.
 
 Apps & web:
-- open_app {"name": string}
+- open_app {"name": string} (auto-uses & learns spoken app aliases!)
+- remember_app_alias {"alias": string, "package": string} -> Save a nickname for an app (e.g. "d-tech music" -> "com.dtech.ourmusic") so open_app hits it first try.
+- watch_screen_for {"text": string, "note"?: string, "one_shot"?: boolean} / list_screen_watchers {} / clear_screen_watchers {} -> Standing zero-token background screen triggers that speak aloud instantly when text appears.
 - list_apps {}
 - search_app {"app": "youtube"|"maps"|"play"|"web"|string, "query": string}
 - open_url {"url": string}

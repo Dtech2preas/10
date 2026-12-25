@@ -91,7 +91,14 @@ class AgentOrchestrator(
         var hitLimit = false
         var lastSnapshot: ScreenSnapshot? = null
         var ghostNudgeUsed = false
-        val ghostActionRegex = Regex("\\b(playing|waiting|watching|tapping|checking|opening|moving|blocking|capturing|castling)\\b", RegexOption.IGNORE_CASE)
+        val ghostActionRegex = Regex(
+            "(let(?:'s|\\s+me)\\s+(?:read|check|wait|watch|play|tap|open|grab|take)|\\b(?:waiting\\s+for|watching\\s+for|capturing|opening\\s+\\w+|re-reading)\\b|\\bplaying\\s+[a-hKQRNBO1-8])",
+            RegexOption.IGNORE_CASE
+        )
+        val ghostFalsePositiveRegex = Regex(
+            "(is\\s+now\\s+playing|now\\s+playing\\s+on|enjoy\\s+the|queued\\s+in)",
+            RegexOption.IGNORE_CASE
+        )
 
         try {
             while (true) {
@@ -146,15 +153,15 @@ class AgentOrchestrator(
                 )
                 pendingScreenshot = null
 
-                // Guard against ghost moves ("Playing Nc6 now!" with empty tool_calls)
+                // Guard against ghost moves ("Playing Nc6 now!" / "Let's read the board" with empty tool_calls)
                 val looksLikeGhostAction = !ghostNudgeUsed &&
                     step < maxSteps &&
                     response.toolCalls.isEmpty() &&
                     !response.expectReply &&
                     !response.reply.trimEnd().endsWith("?") &&
                     response.rawError == null &&
-                    ghostActionRegex.containsMatchIn(response.reply) &&
-                    (stepConfig.realtimeMode || response.reply.contains("wait", true) || response.reply.contains("playing ", true))
+                    !ghostFalsePositiveRegex.containsMatchIn(response.reply) &&
+                    ghostActionRegex.containsMatchIn(response.reply)
 
                 if (looksLikeGhostAction) {
                     ghostNudgeUsed = true

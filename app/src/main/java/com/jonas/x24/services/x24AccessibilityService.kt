@@ -46,6 +46,42 @@ class x24AccessibilityService : AccessibilityService() {
         @Volatile
         private var realtimeEnabled: Boolean = false
 
+        @Volatile
+        var onScreenTriggerMatched: ((label: String, appLabel: String) -> Unit)? = null
+
+        data class ScreenTrigger(
+            val id: String,
+            val matchText: String,
+            val note: String,
+            val oneShot: Boolean = true
+        )
+
+        private val screenTriggers = java.util.concurrent.CopyOnWriteArrayList<ScreenTrigger>()
+
+        fun addScreenTrigger(matchText: String, note: String = "", oneShot: Boolean = true): ScreenTrigger {
+            val trig = ScreenTrigger(
+                id = java.util.UUID.randomUUID().toString().take(8),
+                matchText = matchText.trim(),
+                note = note.trim().ifEmpty { "\"${matchText.trim()}\" appeared on screen" },
+                oneShot = oneShot
+            )
+            screenTriggers.add(trig)
+            return trig
+        }
+
+        fun listScreenTriggersFormatted(): String {
+            if (screenTriggers.isEmpty()) return "(No active standing screen watchers.)"
+            return screenTriggers.joinToString("\n") { t ->
+                "- [${t.id}] watch \"${t.matchText}\" -> ${t.note}${if (t.oneShot) " (one-shot)" else " (repeating)"}"
+            }
+        }
+
+        fun clearScreenTriggers(): Int {
+            val n = screenTriggers.size
+            screenTriggers.clear()
+            return n
+        }
+
         fun isRealtimeMode(): Boolean = realtimeEnabled
 
         fun setRealtimeMode(enabled: Boolean) {
@@ -94,6 +130,29 @@ class x24AccessibilityService : AccessibilityService() {
 
     fun markActionCompleted() {
         lastActionTimeMs = System.currentTimeMillis()
+    }
+
+    /**
+     * Inline post-tap verification diff so the AI immediately sees if its tap worked
+     * (without spending an extra LLM round trip calling read_screen!).
+     */
+    fun getPostActionDiff(before: ScreenSnapshot?): String {
+        val cur = captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = true)
+        if (!isIgnoredPackage(cur.packageName)) {
+            lastWatcherSnapshot = cur
+            lastObservedRevision = screenRevision.get()
+        }
+        if (before == null) return ""
+        if (before.packageName != cur.packageName && !isIgnoredPackage(cur.packageName)) {
+            return "\n[Screen switched -> ${cur.appLabel} (${cur.packageName}), ${cur.elements.size} elements]"
+        }
+        val diff = computeCompactDiff(before, cur, true)
+        return if (diff.isEmpty()) {
+            "\n[Post-tap diff: no visible change yet]"
+        } else {
+            val shortLines = diff.lines().take(8).joinToString("\n").take(360)
+            "\n[Post-tap diff — live #ids updated]:\n$shortLines"
+        }
     }
 
     private fun updateRealtimeLoop(enabled: Boolean) {
@@ -158,6 +217,18 @@ class x24AccessibilityService : AccessibilityService() {
     private fun recordWatcherSnapshotIfChanged() {
         val current = captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = false)
         if (isIgnoredPackage(current.packageName) || current.elements.isEmpty()) return
+
+        // Evaluate zero-token standing screen watchers
+        if (screenTriggers.isNotEmpty()) {
+            for (trig in screenTriggers.toList()) {
+                val hit = current.elements.any { it.label.contains(trig.matchText, ignoreCase = true) }
+                if (hit) {
+                    if (trig.oneShot) screenTriggers.remove(trig)
+                    DiagnosticLog.log("WATCH", "Trigger matched [${trig.id}] \"${trig.matchText}\" in ${current.appLabel}")
+                    onScreenTriggerMatched?.invoke(trig.note, current.appLabel)
+                }
+            }
+        }
 
         val prev = lastWatcherSnapshot
         if (prev == null) {

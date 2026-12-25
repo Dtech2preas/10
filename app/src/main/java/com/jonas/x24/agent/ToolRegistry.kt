@@ -90,6 +90,7 @@ class ToolRegistry(
                     val snapBefore = access.getLastSnapshot()
                     val elBefore = access.getLastElement(id)
                     val (ok, msg) = access.tapElementById(id)
+                    var outMsg = msg
                     if (ok) {
                         if (snapBefore != null && elBefore != null) {
                             appMemory.autoLearnFromElement(snapBefore, elBefore)
@@ -98,8 +99,9 @@ class ToolRegistry(
                         val settleMs = call.getInt("delay_ms", defaultDelay).coerceIn(80, 3000).toLong()
                         delay(settleMs)
                         access.markActionCompleted()
+                        outMsg += access.getPostActionDiff(snapBefore)
                     }
-                    ToolResult(call.id, call.name, ok, msg)
+                    ToolResult(call.id, call.name, ok, outMsg)
                 }
             }
 
@@ -108,12 +110,15 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
                     val text = call.getString("text")
+                    val snapBefore = access.getLastSnapshot()
                     val ok = access.clickNodeByText(text)
+                    var outMsg = if (ok) "Tapped \"$text\"." else "Could not find clickable \"$text\" on screen."
                     if (ok) {
                         delay(if (x24AccessibilityService.isRealtimeMode()) 250 else 450)
                         access.markActionCompleted()
+                        outMsg += access.getPostActionDiff(snapBefore)
                     }
-                    ToolResult(call.id, call.name, ok, if (ok) "Tapped \"$text\"." else "Could not find clickable \"$text\" on screen.")
+                    ToolResult(call.id, call.name, ok, outMsg)
                 }
             }
 
@@ -123,12 +128,14 @@ class ToolRegistry(
                 } else {
                     val x = call.getFloat("x")
                     val y = call.getFloat("y")
+                    val snapBefore = access.getLastSnapshot()
                     val defaultDelay = if (x24AccessibilityService.isRealtimeMode()) 180 else 280
                     val settleMs = call.getInt("delay_ms", defaultDelay).coerceIn(80, 3000).toLong()
                     access.tapCoords(x, y)
                     delay(settleMs)
                     access.markActionCompleted()
-                    ToolResult(call.id, call.name, true, "Tapped (${x.toInt()}, ${y.toInt()}).")
+                    val diff = access.getPostActionDiff(snapBefore)
+                    ToolResult(call.id, call.name, true, "Tapped (${x.toInt()}, ${y.toInt()}).$diff")
                 }
             }
 
@@ -235,10 +242,16 @@ class ToolRegistry(
 
             // --- Apps & Web ---
             "open_app" -> {
-                val (ok, msg) = commands.launchApp(call.getString("name"))
+                val rawName = call.getString("name")
+                val resolvedAlias = appMemory.resolveAlias(rawName)
+                val (ok, msg) = commands.launchApp(resolvedAlias ?: rawName)
                 if (ok) {
-                    // Wait until foreground window actually switches away from Jarvis/SystemUI (max 2.6s)
+                    // Auto-learn alias mapping when a spoken name resolves cleanly to a package
                     val targetPkg = Regex("\\(([^)]+)\\)").find(msg)?.groupValues?.get(1).orEmpty()
+                    if (targetPkg.isNotBlank() && !rawName.equals(targetPkg, true) && rawName.length <= 30) {
+                        appMemory.saveAlias(rawName, targetPkg)
+                    }
+                    // Wait until foreground window actually switches away from Jarvis/SystemUI (max 2.6s)
                     val deadline = System.currentTimeMillis() + 2600L
                     delay(600)
                     while (access != null && System.currentTimeMillis() < deadline) {
@@ -251,6 +264,38 @@ class ToolRegistry(
                     delay(400)
                 }
                 ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "remember_app_alias" -> {
+                val alias = call.getString("alias")
+                val pkg = call.getString("package")
+                val ok = appMemory.saveAlias(alias, pkg)
+                if (ok) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(
+                    call.id,
+                    call.name,
+                    ok,
+                    if (ok) "Saved alias '$alias' -> $pkg." else "Invalid alias or package name."
+                )
+            }
+
+            "watch_screen_for" -> {
+                val text = call.getString("text")
+                if (text.isBlank()) {
+                    ToolResult(call.id, call.name, false, "Missing 'text' to watch for.")
+                } else {
+                    val note = call.getString("note")
+                    val oneShot = if (call.args.has("one_shot")) call.getBoolean("one_shot", true) else true
+                    val trig = x24AccessibilityService.addScreenTrigger(text, note, oneShot)
+                    ToolResult(call.id, call.name, true, "Watching screen locally (0 tokens): [${trig.id}] \"${trig.matchText}\" -> ${trig.note}")
+                }
+            }
+
+            "list_screen_watchers" -> ToolResult(call.id, call.name, true, x24AccessibilityService.listScreenTriggersFormatted())
+
+            "clear_screen_watchers" -> {
+                val n = x24AccessibilityService.clearScreenTriggers()
+                ToolResult(call.id, call.name, true, "Cleared $n standing screen watcher(s).")
             }
 
             "list_apps" -> ToolResult(call.id, call.name, true, commands.listLaunchableApps())
@@ -397,6 +442,7 @@ class ToolRegistry(
             "remember_note" -> {
                 val note = call.getString("note")
                 val added = memory.addMemoryNote(note)
+                if (added) BrainBackupManager.autoBackup(context, memory, appMemory)
                 ToolResult(call.id, call.name, true, if (added) "Saved memory note: $note" else "Note already saved or empty.")
             }
 
@@ -435,6 +481,7 @@ class ToolRegistry(
                             normX = normX,
                             normY = normY
                         )
+                        BrainBackupManager.autoBackup(context, memory, appMemory)
                         ToolResult(call.id, call.name, true, "Learned layout control for $labelApp: ${saved.toCompactLine()}")
                     }
                 }

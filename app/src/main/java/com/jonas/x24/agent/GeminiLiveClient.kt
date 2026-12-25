@@ -42,12 +42,53 @@ class GeminiLiveClient(
         .build()
 
     @Volatile private var active = false
+    @Volatile private var cachedLiveModel: String? = null
     private var ws: WebSocket? = null
     private var micJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
 
     fun isActive(): Boolean = active
+
+    /**
+     * Auto-discovers a Live Audio (bidiGenerateContent) model available on the user's API key
+     * so deprecated hardcoded model IDs never break Live Voice again.
+     */
+    private fun discoverLiveModel(apiKey: String): String {
+        cachedLiveModel?.let { return it }
+        val req = okhttp3.Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+        return try {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return FALLBACK_LIVE_MODEL
+                val body = resp.body?.string().orEmpty()
+                val arr = JsonParser.parseString(body).asJsonObject.getAsJsonArray("models")
+                    ?: return FALLBACK_LIVE_MODEL
+                val candidates = mutableListOf<String>()
+                for (el in arr) {
+                    val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                    val methods = obj.getAsJsonArray("supportedGenerationMethods")
+                    val supportsLive = methods?.any { it.asString.equals("bidiGenerateContent", true) } == true
+                    if (!supportsLive) continue
+                    val name = obj.get("name")?.asString?.trim().orEmpty()
+                    if (name.isNotEmpty()) candidates.add(name)
+                }
+                val best = candidates.firstOrNull { it.contains("native-audio", true) }
+                    ?: candidates.firstOrNull { it.contains("live", true) && it.contains("flash", true) }
+                    ?: candidates.firstOrNull()
+                    ?: FALLBACK_LIVE_MODEL
+                DiagnosticLog.log("LIVE", "Auto-discovered Live model: $best (from ${candidates.size} candidates)")
+                cachedLiveModel = best
+                best
+            }
+        } catch (e: Exception) {
+            DiagnosticLog.log("LIVE", "Model discovery failed (${e.message}), using fallback $FALLBACK_LIVE_MODEL")
+            FALLBACK_LIVE_MODEL
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun start(config: AgentConfig) {
@@ -58,16 +99,18 @@ class GeminiLiveClient(
             return
         }
 
-        val liveModel = "models/gemini-2.0-flash-live-001"
         val voiceName = config.ttsVoice.ifBlank { LocalMemoryStore.DEFAULT_GEMINI_VOICE }
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$key"
-
         active = true
         onStatus("Connecting Live Voice...", true)
-        DiagnosticLog.log("LIVE", "Opening Gemini Live WebSocket ($voiceName)")
 
-        val req = Request.Builder().url(url).build()
-        ws = http.newWebSocket(req, object : WebSocketListener() {
+        scope.launch {
+            val liveModel = discoverLiveModel(key)
+            if (!active) return@launch
+            val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$key"
+            DiagnosticLog.log("LIVE", "Opening Gemini Live WebSocket ($liveModel / $voiceName)")
+
+            val req = Request.Builder().url(url).build()
+            ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val setup = JsonObject().apply {
                     add("setup", JsonObject().apply {
@@ -133,12 +176,14 @@ class GeminiLiveClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 DiagnosticLog.log("LIVE", "Closed ($code): $reason")
+                if (code == 1008) cachedLiveModel = null
                 if (active) {
                     onStatus("Live Voice ended", false)
                     stop()
                 }
             }
         })
+        }
     }
 
     private fun initAudioTrack() {
@@ -237,5 +282,9 @@ class GeminiLiveClient(
     fun shutdown() {
         stop()
         scope.cancel()
+    }
+
+    companion object {
+        private const val FALLBACK_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
     }
 }

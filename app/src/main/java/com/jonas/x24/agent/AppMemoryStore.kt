@@ -268,7 +268,58 @@ class AppMemoryStore(context: Context) {
 
     @Synchronized
     fun clearAll() {
-        prefs.edit().remove(KEY_LAYOUTS).remove(KEY_FLOWS).apply()
+        prefs.edit().remove(KEY_LAYOUTS).remove(KEY_FLOWS).remove(KEY_ALIASES).apply()
+    }
+
+    // --- Spoken App Aliases (e.g. "d-tech music" -> com.dtech.ourmusic, "chess" -> com.chess) ---
+
+    @Synchronized
+    private fun loadAliases(): MutableMap<String, String> {
+        val raw = prefs.getString(KEY_ALIASES, "{}") ?: "{}"
+        return try {
+            val type = object : TypeToken<MutableMap<String, String>>() {}.type
+            gson.fromJson(raw, type) ?: mutableMapOf()
+        } catch (_: Exception) {
+            mutableMapOf()
+        }
+    }
+
+    @Synchronized
+    fun saveAlias(alias: String, packageName: String): Boolean {
+        val k = normalizeActionKey(alias)
+        val pkg = packageName.trim()
+        if (k.length < 2 || !pkg.contains(".")) return false
+        val all = loadAliases()
+        all[k] = pkg
+        prefs.edit().putString(KEY_ALIASES, gson.toJson(all)).apply()
+        return true
+    }
+
+    @Synchronized
+    fun resolveAlias(query: String): String? {
+        val k = normalizeActionKey(query)
+        if (k.isEmpty()) return null
+        val all = loadAliases()
+        return all[k]
+    }
+
+    @Synchronized
+    fun getAllAliasesSnapshot(): Map<String, String> = loadAliases()
+
+    @Synchronized
+    fun mergeAliases(incoming: Map<String, String>) {
+        val all = loadAliases()
+        for ((k, v) in incoming) {
+            if (k.isNotBlank() && v.contains(".")) all[normalizeActionKey(k)] = v.trim()
+        }
+        prefs.edit().putString(KEY_ALIASES, gson.toJson(all)).apply()
+    }
+
+    @Synchronized
+    fun formatAliasesList(): String {
+        val all = loadAliases()
+        if (all.isEmpty()) return "(No app aliases saved yet.)"
+        return all.entries.joinToString("\n") { (k, v) -> "- $k -> $v" }
     }
 
     // --- Multi-step Flow Macros (replays verified sequences locally with 0 LLM tokens!) ---
@@ -375,5 +426,6 @@ class AppMemoryStore(context: Context) {
         private const val PREFS_NAME = "jarvis_app_layouts"
         private const val KEY_LAYOUTS = "layouts_json"
         private const val KEY_FLOWS = "flows_json"
+        private const val KEY_ALIASES = "aliases_json"
     }
 }

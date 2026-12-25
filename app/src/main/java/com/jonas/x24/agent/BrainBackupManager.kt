@@ -22,15 +22,33 @@ object BrainBackupManager {
 
     fun buildBackupJson(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore): String {
         val payload = mapOf(
-            "version" to 2,
+            "version" to 3,
             "exported_at" to System.currentTimeMillis(),
             "memory_notes" to memory.getMemoryNotes(),
             "app_layouts" to appMemory.getAllSnapshot(),
             "app_flows" to appMemory.getAllFlowsSnapshot(),
+            "app_aliases" to appMemory.getAllAliasesSnapshot(),
             "routines" to RoutinesManager(context).loadAll(),
             "termux_workflows" to memory.getTermuxWorkflows()
         )
         return gson.toJson(payload)
+    }
+
+    @Volatile
+    private var lastAutoBackupMs: Long = 0L
+
+    /** Lightweight background mirror of Jarvis's learned brain to Documents/Jarvis/. */
+    fun autoBackup(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore) {
+        val now = System.currentTimeMillis()
+        if (now - lastAutoBackupMs < 5000L) return
+        lastAutoBackupMs = now
+        val appCtx = context.applicationContext
+        Thread {
+            try {
+                exportToPublicDocuments(appCtx, memory, appMemory)
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
     fun exportToPublicDocuments(
@@ -109,6 +127,12 @@ object BrainBackupManager {
                 val incomingFlows: Map<String, LearnedFlow> =
                     gson.fromJson(root.get("app_flows"), fType) ?: emptyMap()
                 flowsMerged = appMemory.mergeFlows(incomingFlows)
+            }
+            if (root.has("app_aliases") && root.get("app_aliases").isJsonObject) {
+                val aType = object : TypeToken<Map<String, String>>() {}.type
+                val incomingAliases: Map<String, String> =
+                    gson.fromJson(root.get("app_aliases"), aType) ?: emptyMap()
+                appMemory.mergeAliases(incomingAliases)
             }
             if (root.has("routines") && root.get("routines").isJsonObject) {
                 val rType = object : TypeToken<Map<String, RoutineScene>>() {}.type
