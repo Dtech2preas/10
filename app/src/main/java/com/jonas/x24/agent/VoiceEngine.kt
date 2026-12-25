@@ -7,7 +7,6 @@ import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.util.Base64
-import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -18,7 +17,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,7 +29,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Dual-engine voice synthesizer for Jarvis:
- *  - Gemini Neural TTS (uses the user's Google AI Studio API key, 24kHz PCM -> AudioTrack)
+ *  - Gemini Neural TTS (sentence-pipelined, proper playbackHeadPosition drain so endings NEVER cut off!)
  *  - Android System TTS (instant, free, offline fallback with best-voice auto-selection)
  */
 class VoiceEngine(private val context: Context) {
@@ -56,19 +57,22 @@ class VoiceEngine(private val context: Context) {
             if (ttsReady) {
                 androidTts?.language = Locale.getDefault()
             }
+            DiagnosticLog.log("TTS", "Android TextToSpeech init ready=$ttsReady")
         }
     }
 
     fun stop() {
         speakJob?.cancel()
         speakJob = null
-        try {
-            activeTrack?.pause()
-            activeTrack?.flush()
-            activeTrack?.release()
-        } catch (_: Exception) {
-        } finally {
-            activeTrack = null
+        val t = activeTrack
+        activeTrack = null
+        if (t != null) {
+            try {
+                t.pause()
+                t.flush()
+                t.release()
+            } catch (_: Exception) {
+            }
         }
         try {
             androidTts?.stop()
@@ -110,97 +114,144 @@ class VoiceEngine(private val context: Context) {
             config.apiKey.isNotBlank()
 
         if (!useGemini) {
+            DiagnosticLog.log("TTS", "Speaking via Android TTS (${clean.length} chars)")
             speakAndroid(clean, config)
             return
         }
 
+        val sentences = splitIntoSpeechChunks(clean)
+        DiagnosticLog.log(
+            "TTS",
+            "Gemini TTS start | voice=${config.ttsVoice} model=${config.ttsModel} chunks=${sentences.size} chars=${clean.length}"
+        )
+
         speakJob = scope.launch {
-            onStatusNote?.invoke("Speaking...")
-            val result = synthesizeAndPlayGemini(clean, config)
-            if (!result.first) {
-                Log.w("VoiceEngine", "Gemini TTS fallback to system voice: ${result.second}")
+            onStatusNote?.invoke("Synthesizing voice...")
+            try {
+                // Pipeline: start fetching chunk i+1 while chunk i plays!
+                var currentFetch = async(Dispatchers.IO) { fetchGeminiPcm(sentences[0], config) }
+                for (i in sentences.indices) {
+                    if (!isActive) break
+                    val (pcmData, err) = currentFetch.await()
+                    val nextFetch = if (i + 1 < sentences.size && isActive) {
+                        async(Dispatchers.IO) { fetchGeminiPcm(sentences[i + 1], config) }
+                    } else null
+
+                    if (pcmData == null) {
+                        nextFetch?.cancel()
+                        DiagnosticLog.log("TTS", "Gemini TTS chunk ${i + 1} failed ($err) -> Android fallback")
+                        val remaining = sentences.drop(i).joinToString(" ")
+                        speakAndroid(remaining, config)
+                        return@launch
+                    }
+
+                    val (bytes, sampleRate) = pcmData
+                    val durationMs = ((bytes.size / 2.0) / sampleRate * 1000.0).toLong()
+                    DiagnosticLog.log(
+                        "TTS",
+                        "Playing chunk ${i + 1}/${sentences.size}: ${bytes.size}B @ ${sampleRate}Hz (~${durationMs}ms)"
+                    )
+                    withContext(Dispatchers.IO) {
+                        playPcm16MonoFull(bytes, sampleRate)
+                    }
+                    if (nextFetch != null) currentFetch = nextFetch
+                }
+                DiagnosticLog.log("TTS", "Gemini TTS finished all ${sentences.size} chunks cleanly")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                DiagnosticLog.log("TTS", "Gemini TTS cancelled")
+            } catch (e: Exception) {
+                DiagnosticLog.err("TTS", "Gemini TTS unexpected error", e)
                 speakAndroid(clean, config)
             }
         }
     }
 
-    private suspend fun synthesizeAndPlayGemini(text: String, config: AgentConfig): Pair<Boolean, String> =
-        withContext(Dispatchers.IO) {
-            val model = config.ttsModel.trim().ifEmpty { LocalMemoryStore.DEFAULT_TTS_MODEL }
-                .removePrefix("models/")
-            val voiceName = config.ttsVoice.trim().ifEmpty { LocalMemoryStore.DEFAULT_GEMINI_VOICE }
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+    private fun fetchGeminiPcm(
+        text: String,
+        config: AgentConfig
+    ): Pair<Pair<ByteArray, Int>?, String?> {
+        val started = System.currentTimeMillis()
+        val model = config.ttsModel.trim().ifEmpty { LocalMemoryStore.DEFAULT_TTS_MODEL }
+            .removePrefix("models/")
+        val voiceName = config.ttsVoice.trim().ifEmpty { LocalMemoryStore.DEFAULT_GEMINI_VOICE }
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
 
-            val payload = JsonObject().apply {
-                add("contents", JsonArray().apply {
-                    add(JsonObject().apply {
-                        add("parts", JsonArray().apply {
-                            add(JsonObject().apply {
-                                addProperty("text", text)
-                            })
+        val payload = JsonObject().apply {
+            add("contents", JsonArray().apply {
+                add(JsonObject().apply {
+                    add("parts", JsonArray().apply {
+                        add(JsonObject().apply { addProperty("text", text) })
+                    })
+                })
+            })
+            add("generationConfig", JsonObject().apply {
+                add("responseModalities", JsonArray().apply { add("AUDIO") })
+                add("speechConfig", JsonObject().apply {
+                    add("voiceConfig", JsonObject().apply {
+                        add("prebuiltVoiceConfig", JsonObject().apply {
+                            addProperty("voiceName", voiceName)
                         })
                     })
                 })
-                add("generationConfig", JsonObject().apply {
-                    add("responseModalities", JsonArray().apply { add("AUDIO") })
-                    add("speechConfig", JsonObject().apply {
-                        add("voiceConfig", JsonObject().apply {
-                            add("prebuiltVoiceConfig", JsonObject().apply {
-                                addProperty("voiceName", voiceName)
-                            })
-                        })
-                    })
-                })
-            }
-
-            val req = Request.Builder()
-                .url(url)
-                .header("x-goog-api-key", config.apiKey.trim())
-                .post(gson.toJson(payload).toRequestBody(jsonMedia))
-                .build()
-
-            try {
-                http.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        return@withContext false to "HTTP ${resp.code}: ${body.take(160)}"
-                    }
-                    val root = JsonParser.parseString(body).asJsonObject
-                    val part = root.getAsJsonArray("candidates")
-                        ?.get(0)?.asJsonObject
-                        ?.getAsJsonObject("content")
-                        ?.getAsJsonArray("parts")
-                        ?.firstOrNull { it.isJsonObject && it.asJsonObject.has("inlineData") }
-                        ?.asJsonObject
-                        ?: return@withContext false to "No inline audio returned"
-
-                    val inlineData = part.getAsJsonObject("inlineData")
-                    val mimeType = inlineData.get("mimeType")?.asString.orEmpty()
-                    val b64 = inlineData.get("data")?.asString.orEmpty()
-                    if (b64.isEmpty()) return@withContext false to "Empty audio payload"
-
-                    val sampleRate = parseSampleRate(mimeType) ?: 24000
-                    val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
-                    playPcm16Mono(pcmBytes, sampleRate)
-                    true to "OK"
-                }
-            } catch (e: Exception) {
-                false to (e.message ?: "TTS error")
-            }
+            })
         }
+
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", config.apiKey.trim())
+            .post(gson.toJson(payload).toRequestBody(jsonMedia))
+            .build()
+
+        return try {
+            http.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val elapsed = System.currentTimeMillis() - started
+                if (!resp.isSuccessful) {
+                    DiagnosticLog.log("TTS", "Gemini TTS HTTP ${resp.code} in ${elapsed}ms: ${body.take(200)}")
+                    return null to "HTTP ${resp.code}"
+                }
+                val root = JsonParser.parseString(body).asJsonObject
+                val part = root.getAsJsonArray("candidates")
+                    ?.get(0)?.asJsonObject
+                    ?.getAsJsonObject("content")
+                    ?.getAsJsonArray("parts")
+                    ?.firstOrNull { it.isJsonObject && it.asJsonObject.has("inlineData") }
+                    ?.asJsonObject
+                    ?: return null to "No inline audio returned"
+
+                val inlineData = part.getAsJsonObject("inlineData")
+                val mimeType = inlineData.get("mimeType")?.asString.orEmpty()
+                val b64 = inlineData.get("data")?.asString.orEmpty()
+                if (b64.isEmpty()) return null to "Empty audio data"
+
+                val sampleRate = parseSampleRate(mimeType) ?: 24000
+                val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
+                DiagnosticLog.log("TTS", "Gemini TTS fetched ${pcmBytes.size}B ($mimeType) in ${elapsed}ms")
+                (pcmBytes to sampleRate) to null
+            }
+        } catch (e: Exception) {
+            null to (e.message ?: "network error")
+        }
+    }
 
     private fun parseSampleRate(mimeType: String): Int? {
         val m = Regex("rate=(\\d+)").find(mimeType) ?: return null
         return m.groupValues[1].toIntOrNull()?.coerceIn(8000, 48000)
     }
 
-    private fun playPcm16Mono(pcmBytes: ByteArray, sampleRate: Int) {
+    /**
+     * Streams the entire 16-bit mono PCM buffer and waits until playbackHeadPosition
+     * reaches totalFrames (plus a small 220ms tail cushion) so the final word is never cut off.
+     */
+    private fun playPcm16MonoFull(pcmBytes: ByteArray, sampleRate: Int) {
         if (pcmBytes.isEmpty()) return
+        val totalFrames = pcmBytes.size / 2
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
+        ).coerceAtLeast(8192)
+        val bufferSize = maxOf(minBuf * 2, sampleRate) // smooth streaming without huge end lag
 
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -215,7 +266,7 @@ class VoiceEngine(private val context: Context) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(attrs)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minBuf, pcmBytes.size.coerceAtMost(24000 * 4)))
+            .setBufferSizeInBytes(bufferSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -230,14 +281,26 @@ class VoiceEngine(private val context: Context) {
                 if (written <= 0) break
                 offset += written
             }
-            // Wait briefly for tail drain
-            val drainMs = ((pcmBytes.size / 2.0) / sampleRate * 1000.0).toLong().coerceAtMost(150)
-            if (drainMs > 0) Thread.sleep(drainMs)
+
+            // Wait properly until hardware finishes playing every frame!
+            val totalDurationMs = (totalFrames.toDouble() / sampleRate * 1000.0).toLong()
+            val deadline = System.currentTimeMillis() + totalDurationMs + 1500L
+            while (activeTrack === track && System.currentTimeMillis() < deadline) {
+                val head = try { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL } catch (_: Exception) { break }
+                if (head >= totalFrames) break
+                Thread.sleep(25)
+            }
+            // Small acoustic cushion so the last consonant decays cleanly
+            if (activeTrack === track) {
+                Thread.sleep(220)
+            }
         } finally {
             try {
-                if (activeTrack === track) activeTrack = null
-                track.stop()
-                track.release()
+                if (activeTrack === track) {
+                    activeTrack = null
+                    track.stop()
+                    track.release()
+                }
             } catch (_: Exception) {
             }
         }
@@ -245,26 +308,25 @@ class VoiceEngine(private val context: Context) {
 
     private fun speakAndroid(text: String, config: AgentConfig) {
         val engine = androidTts ?: return
-        if (!ttsReady) return
+        if (!ttsReady) {
+            DiagnosticLog.log("TTS", "Android TTS not ready yet; skipped")
+            return
+        }
         try {
-            // Select user-chosen voice or auto-pick highest quality English/local voice
             val voices = engine.voices.orEmpty()
             val desiredName = config.androidVoiceName.trim()
             val chosen = if (desiredName.isNotEmpty()) {
                 voices.firstOrNull { it.name == desiredName }
             } else {
                 val lang = Locale.getDefault().language
-                voices
-                    .filter { it.locale.language == lang }
-                    .maxByOrNull { it.quality }
+                voices.filter { it.locale.language == lang }.maxByOrNull { it.quality }
             }
             if (chosen != null) engine.voice = chosen
-
             engine.setSpeechRate(config.speechRate.coerceIn(0.6f, 1.6f))
             engine.setPitch(config.speechPitch.coerceIn(0.6f, 1.5f))
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_sys_tts")
         } catch (e: Exception) {
-            Log.e("VoiceEngine", "Android TTS error", e)
+            DiagnosticLog.err("TTS", "Android TTS speak error", e)
         }
     }
 
@@ -279,6 +341,35 @@ class VoiceEngine(private val context: Context) {
             "Zephyr" to "Zephyr (Bright, airy)"
         )
 
+        /**
+         * Splits longer replies on sentence boundaries so chunk 1 starts playing
+         * while chunk 2 is already synthesizing in parallel.
+         */
+        fun splitIntoSpeechChunks(text: String): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.length <= 120) return listOf(trimmed)
+            val rawParts = trimmed.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }
+            if (rawParts.size <= 1) return listOf(trimmed)
+
+            val chunks = mutableListOf<String>()
+            val buf = StringBuilder()
+            for (part in rawParts) {
+                if (chunks.isEmpty() && buf.isEmpty()) {
+                    // Keep first chunk short for fast time-to-first-audio!
+                    chunks.add(part)
+                } else if (buf.length + part.length <= 220) {
+                    if (buf.isNotEmpty()) buf.append(' ')
+                    buf.append(part)
+                } else {
+                    if (buf.isNotEmpty()) chunks.add(buf.toString())
+                    buf.clear()
+                    buf.append(part)
+                }
+            }
+            if (buf.isNotEmpty()) chunks.add(buf.toString())
+            return chunks.ifEmpty { listOf(trimmed) }
+        }
+
         fun sanitizeForSpeech(raw: String): String {
             return raw
                 .replace(Regex("```[\\s\\S]*?```"), " code block omitted. ")
@@ -286,7 +377,7 @@ class VoiceEngine(private val context: Context) {
                 .replace(Regex("[*_`#~>]+"), "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
-                .take(480)
+                .take(700)
         }
     }
 }

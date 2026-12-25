@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.jonas.x24.agent.DiagnosticLog
 import com.jonas.x24.agent.ScreenElement
 import com.jonas.x24.agent.ScreenSnapshot
 import java.io.ByteArrayOutputStream
@@ -41,7 +42,8 @@ class x24AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        Log.d("JarvisAccess", "Accessibility service connected")
+        DiagnosticLog.init(this)
+        DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE)")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -51,22 +53,23 @@ class x24AccessibilityService : AccessibilityService() {
                 lastPackageName = pkg
             }
         } catch (e: Exception) {
-            Log.w("JarvisAccess", "Ignored accessibility event error", e)
+            DiagnosticLog.err("ACCESS", "onAccessibilityEvent ignored", e)
         }
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        Log.w("JarvisAccess", "Accessibility service unbound by system")
+        DiagnosticLog.log("ACCESS", "onUnbind (system detached AccessibilityService!)")
         instance = null
         return super.onUnbind(intent)
     }
 
     override fun onInterrupt() {
-        Log.d("JarvisAccess", "Accessibility service interrupted")
+        DiagnosticLog.log("ACCESS", "onInterrupt")
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
         screenshotExecutor.shutdownNow()
     }
@@ -93,7 +96,11 @@ class x24AccessibilityService : AccessibilityService() {
 
         val elements = mutableListOf<ScreenElement>()
         var nextId = 1
-        traverseForSnapshot(root, elements, { nextId++ }, maxNodes)
+        try {
+            traverseForSnapshot(root, elements, { nextId++ }, maxNodes, depth = 0)
+        } catch (e: Exception) {
+            DiagnosticLog.err("ACCESS", "captureSnapshot partial traversal", e)
+        }
 
         val snapshot = ScreenSnapshot(
             packageName = pkg,
@@ -110,17 +117,19 @@ class x24AccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         out: MutableList<ScreenElement>,
         allocId: () -> Int,
-        maxNodes: Int
+        maxNodes: Int,
+        depth: Int
     ) {
-        if (node == null || out.size >= maxNodes) return
+        if (node == null || out.size >= maxNodes || depth > 18) return
 
-        val text = node.text?.toString()?.trim().orEmpty()
-        val desc = node.contentDescription?.toString()?.trim().orEmpty()
-        val isPassword = node.isPassword
-        val isClickable = node.isClickable
-        val isEditable = node.isEditable
-        val isScrollable = node.isScrollable
-        val isCheckable = node.isCheckable
+        val text = try { node.text?.toString()?.trim().orEmpty() } catch (_: Exception) { "" }
+        val desc = try { node.contentDescription?.toString()?.trim().orEmpty() } catch (_: Exception) { "" }
+        val isPassword = try { node.isPassword } catch (_: Exception) { false }
+        val isClickable = try { node.isClickable } catch (_: Exception) { false }
+        val isEditable = try { node.isEditable } catch (_: Exception) { false }
+        val isScrollable = try { node.isScrollable } catch (_: Exception) { false }
+        val isCheckable = try { node.isCheckable } catch (_: Exception) { false }
+        val visible = try { node.isVisibleToUser } catch (_: Exception) { false }
 
         val label = when {
             isPassword -> "<masked password>"
@@ -132,11 +141,11 @@ class x24AccessibilityService : AccessibilityService() {
         }
 
         val hasMeaning = label.isNotEmpty() || isClickable || isEditable || isScrollable
-        if (hasMeaning && node.isVisibleToUser) {
+        if (hasMeaning && visible) {
             val bounds = Rect()
-            node.getBoundsInScreen(bounds)
+            try { node.getBoundsInScreen(bounds) } catch (_: Exception) {}
             if (bounds.width() > 0 && bounds.height() > 0) {
-                val cls = node.className?.toString()?.substringAfterLast('.') ?: "View"
+                val cls = try { node.className?.toString()?.substringAfterLast('.') ?: "View" } catch (_: Exception) { "View" }
                 val role = when {
                     isPassword -> "Password"
                     isEditable -> "Input"
@@ -147,7 +156,7 @@ class x24AccessibilityService : AccessibilityService() {
                     cls.contains("Tab", true) -> "Tab"
                     else -> "Text"
                 }
-                val simpleId = node.viewIdResourceName?.substringAfterLast("/")
+                val simpleId = try { node.viewIdResourceName?.substringAfterLast("/") } catch (_: Exception) { null }
                 val displayLabel = if (label.isEmpty()) cls else label
                 out.add(
                     ScreenElement(
@@ -162,17 +171,18 @@ class x24AccessibilityService : AccessibilityService() {
                         clickable = isClickable,
                         editable = isEditable,
                         scrollable = isScrollable,
-                        checked = if (isCheckable) node.isChecked else null,
+                        checked = if (isCheckable) (try { node.isChecked } catch (_: Exception) { null }) else null,
                         isPassword = isPassword
                     )
                 )
             }
         }
 
-        for (i in 0 until node.childCount) {
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in 0 until count) {
             if (out.size >= maxNodes) break
-            val child = node.getChild(i)
-            traverseForSnapshot(child, out, allocId, maxNodes)
+            val child = try { node.getChild(i) } catch (_: Exception) { null }
+            traverseForSnapshot(child, out, allocId, maxNodes, depth + 1)
         }
     }
 
@@ -199,10 +209,9 @@ class x24AccessibilityService : AccessibilityService() {
                     screenshotExecutor,
                     object : TakeScreenshotCallback {
                         override fun onSuccess(screenshot: ScreenshotResult) {
+                            val hwBuffer = screenshot.hardwareBuffer
                             try {
-                                val hwBuffer = screenshot.hardwareBuffer
                                 val wrapped = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
-                                hwBuffer.close()
                                 if (wrapped == null) {
                                     if (cont.isActive) cont.resume(null)
                                     return
@@ -222,15 +231,18 @@ class x24AccessibilityService : AccessibilityService() {
                                 scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
                                 scaled.recycle()
                                 val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                                DiagnosticLog.log("ACCESS", "Screenshot captured (${b64.length} b64 chars)")
                                 if (cont.isActive) cont.resume(b64)
                             } catch (e: Exception) {
-                                Log.e("JarvisAccess", "Screenshot encode error", e)
+                                DiagnosticLog.err("ACCESS", "Screenshot encode error", e)
                                 if (cont.isActive) cont.resume(null)
+                            } finally {
+                                try { hwBuffer.close() } catch (_: Exception) {}
                             }
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            Log.w("JarvisAccess", "takeScreenshot failed with code $errorCode")
+                            DiagnosticLog.log("ACCESS", "takeScreenshot failed errorCode=$errorCode")
                             if (cont.isActive) cont.resume(null)
                         }
                     }

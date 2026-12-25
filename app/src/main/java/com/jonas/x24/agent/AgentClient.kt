@@ -37,11 +37,23 @@ class AgentClient {
         appLayoutMemory: String,
         screenshotBase64: String?
     ): AgentApiResponse = withContext(Dispatchers.IO) {
-        when (config.provider) {
+        val startedAt = System.currentTimeMillis()
+        DiagnosticLog.log(
+            "REQ",
+            "provider=${config.provider.id} model=${config.model} history=${history.size()} screenChars=${screenSummary.length} layoutMemChars=${appLayoutMemory.length} hasShot=${screenshotBase64 != null}"
+        )
+        val result = when (config.provider) {
             AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
             AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
             AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
         }
+        val elapsed = System.currentTimeMillis() - startedAt
+        val toolsStr = result.toolCalls.joinToString(",") { "${it.name}(${it.args})" }
+        DiagnosticLog.log(
+            "RES",
+            "${elapsed}ms done=${result.done} tools=[$toolsStr] reply=\"${result.reply.take(300)}\"${if (result.rawError != null) " err=${result.rawError.take(200)}" else ""}"
+        )
+        result
     }
 
     // --- Google AI Studio (Gemini Developer API) ---

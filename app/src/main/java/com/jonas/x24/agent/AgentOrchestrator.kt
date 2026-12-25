@@ -60,6 +60,7 @@ class AgentOrchestrator(
         val config = memory.loadConfig()
         val msgId = UUID.randomUUID().toString()
         listener.onAddItem(TimelineItem.UserMessage(msgId, userText, attachScreenshot))
+        DiagnosticLog.log("USER", "$userText${if (attachScreenshot) " [screenshot]" else ""}")
 
         // Append user message to short-term conversation
         conversationHistory.add(JsonObject().apply {
@@ -160,7 +161,13 @@ class AgentOrchestrator(
                     listener.onStatus("Running ${call.name}...", true)
                     AgentForegroundService.startOrUpdate(context, "Running ${call.name}...")
 
+                    val toolStart = System.currentTimeMillis()
                     val res = tools.execute(call)
+                    val toolMs = System.currentTimeMillis() - toolStart
+                    DiagnosticLog.log(
+                        if (call.name.contains("termux")) "TERMUX" else "TOOL",
+                        "${call.name} ${call.args} -> ${if (res.ok) "OK" else "ERROR"} (${toolMs}ms): ${res.output.take(400)}"
+                    )
                     listener.onUpdateItem(
                         runningCard.copy(
                             status = if (res.ok) "OK" else "ERROR",

@@ -233,14 +233,14 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Gemini Neural Voice" />
+                android:text="Gemini Studio (~2–4s)" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chipTtsAndroid"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Phone Voice (Free)" />
+                android:text="Phone Voice (Instant)" />
         </com.google.android.material.chip.ChipGroup>
 
         <LinearLayout

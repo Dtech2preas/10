@@ -78,7 +78,13 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
         memory = LocalMemoryStore(this)
         val appMemory = AppMemoryStore(this)
-        voiceEngine = VoiceEngine(this)
+        voiceEngine = VoiceEngine(this).apply {
+            onStatusNote = { note ->
+                runOnUiThread {
+                    if (!isRunning) tvStatus.text = note
+                }
+            }
+        }
         val commands = CommandManager(this)
         val termux = TermuxBridge(this)
         val client = AgentClient()
@@ -98,6 +104,9 @@ class MainActivity : AppCompatActivity(), AgentListener {
         rvTimeline.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         rvTimeline.adapter = adapter
 
+        findViewById<MaterialButton>(R.id.btnLogs).setOnClickListener {
+            startActivity(Intent(this, LogsActivity::class.java))
+        }
         findViewById<MaterialButton>(R.id.btnPermissions).setOnClickListener {
             startActivity(Intent(this, PermissionsActivity::class.java))
         }

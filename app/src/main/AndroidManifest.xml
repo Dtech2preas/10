@@ -58,6 +58,7 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
+        android:name=".JarvisApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -88,6 +89,11 @@
             android:name=".PermissionsActivity"
             android:exported="false"
             android:label="@string/permissions_title" />
+
+        <activity
+            android:name=".LogsActivity"
+            android:exported="false"
+            android:label="Jarvis Logs" />
 
         <!-- Visible foreground service while an agent loop is actively running -->
         <service
