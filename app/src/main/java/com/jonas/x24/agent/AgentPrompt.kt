@@ -90,6 +90,8 @@ PROTOCOL:
   {"reply": "short human response", "tool_calls": [{"name": "tool_name", "args": {...}}], "done": boolean, "expect_reply": boolean}
 - Set "done": false when returning tool_calls whose results you need to inspect on the next step.
 - Set "done": true and "tool_calls": [] once the task is complete or you only need to answer/ask the user.
+- NO GHOST ACTIONS: NEVER say "Playing...", "Waiting...", "Watching...", "Tapping...", or "Checking..." with empty tool_calls! Whenever you claim to act or wait for an opponent, you MUST emit the actual tool_calls in the same JSON and set "done": false.
+- Tool names must be exact bare names (e.g. "tap_element", never "call:tap_element").
 - Set "expect_reply": true whenever your reply asks the user a question or invites a follow-up (the mic will automatically re-open after you finish speaking!). Set false when no reply is needed.
 - FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
 - WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! In live games (like Chess) or timed apps, call set_realtime_mode {"enabled": true} once at the start for ultra-fast 60ms/250ms screen tracking (turn it off with {"enabled": false} when done). Call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message — it returns immediately with fresh live #ids so you can play the next move right away WITHOUT wasting a turn calling read_screen first!
@@ -183,17 +185,34 @@ ${screenContext.ifBlank { "(unavailable)" }}"""
         return AgentApiResponse(reply = trimmed, toolCalls = emptyList(), done = true)
     }
 
+    fun normalizeToolName(rawName: String): String =
+        rawName.trim()
+            .removePrefix("call:")
+            .removePrefix("default_api:")
+            .removePrefix("functions.")
+            .trim()
+
+    fun normalizeToolArgs(rawArgs: JsonObject): JsonObject {
+        val clean = JsonObject()
+        for ((k, v) in rawArgs.entrySet()) {
+            val cleanKey = k.trim().replace("\\\"", "").trim('"').trim()
+            if (cleanKey.isNotEmpty()) clean.add(cleanKey, v)
+        }
+        return clean
+    }
+
     private fun parseToolCalls(arr: JsonArray?): List<ToolCall> {
         if (arr == null) return emptyList()
         val calls = mutableListOf<ToolCall>()
         for (el in arr) {
             if (!el.isJsonObject) continue
             val obj = el.asJsonObject
-            val name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+            val rawName = obj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+            val name = normalizeToolName(rawName)
             if (name.isEmpty()) continue
             val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString ?: UUID.randomUUID().toString()
             val args = if (obj.has("args") && obj.get("args").isJsonObject) {
-                obj.getAsJsonObject("args")
+                normalizeToolArgs(obj.getAsJsonObject("args"))
             } else {
                 JsonObject()
             }

@@ -31,6 +31,7 @@ class AgentClient(private val context: Context? = null) {
 
     @Volatile
     private var activeCall: okhttp3.Call? = null
+    private val thinkingUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun cancelInFlight() {
         try {
@@ -81,7 +82,8 @@ class AgentClient(private val context: Context? = null) {
         appLayoutMemory: String,
         screenshotBase64: String?,
         recentChanges: String = "",
-        isRetry: Boolean = false
+        isRetry: Boolean = false,
+        skipThinkingConfig: Boolean = false
     ): AgentApiResponse {
         val apiKey = config.apiKey.trim()
         if (apiKey.isEmpty()) {
@@ -147,6 +149,10 @@ class AgentClient(private val context: Context? = null) {
                 if (!isRetry) addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
                 addProperty("maxOutputTokens", 8192)
+                // Low-latency Real-Time Mode: disable thinking delay on supported Gemini models
+                if (config.realtimeMode && !skipThinkingConfig && model !in thinkingUnsupportedModels) {
+                    add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+                }
             })
         }
 
@@ -164,6 +170,14 @@ class AgentClient(private val context: Context? = null) {
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val errMsg = extractApiError(body) ?: body.take(220)
+                        // If this model rejects thinkingBudget=0, remember it and retry cleanly once
+                        if (config.realtimeMode && !skipThinkingConfig && resp.code == 400 &&
+                            (errMsg.contains("thinking", true) || body.contains("thinkingBudget", true))
+                        ) {
+                            thinkingUnsupportedModels.add(model)
+                            DiagnosticLog.log("REQ", "Model $model rejected thinkingBudget=0; retrying without thinkingConfig")
+                            return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = true)
+                        }
                         return AgentApiResponse(
                             reply = "Gemini API HTTP ${resp.code}: $errMsg",
                             toolCalls = emptyList(),
@@ -174,7 +188,7 @@ class AgentClient(private val context: Context? = null) {
                     val parsed = parseGeminiResponse(body, model)
                     if (!isRetry && parsed.rawError?.contains("MALFORMED_FUNCTION_CALL") == true) {
                         DiagnosticLog.log("REQ", "Retrying Gemini once without responseMimeType after MALFORMED_FUNCTION_CALL")
-                        return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry = true)
+                        return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry = true, skipThinkingConfig = skipThinkingConfig)
                     }
                     parsed
                 }
@@ -218,9 +232,11 @@ class AgentClient(private val context: Context? = null) {
                         if (!t.isNullOrEmpty()) append(t)
                         if (obj.has("functionCall") && obj.get("functionCall").isJsonObject) {
                             val fc = obj.getAsJsonObject("functionCall")
-                            val fnName = fc.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                            val rawFnName = fc.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                            val fnName = AgentPrompt.normalizeToolName(rawFnName)
                             if (fnName.isNotEmpty()) {
-                                val fnArgs = fc.get("args")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+                                val rawFnArgs = fc.get("args")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+                                val fnArgs = AgentPrompt.normalizeToolArgs(rawFnArgs)
                                 nativeCalls.add(ToolCall(java.util.UUID.randomUUID().toString(), fnName, fnArgs))
                             }
                         }

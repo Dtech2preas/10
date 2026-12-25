@@ -83,10 +83,15 @@ class AgentOrchestrator(
 
         val maxSteps = config.maxSteps.coerceIn(1, 40)
         var lastSnapshot: ScreenSnapshot? = null
+        var ghostNudgeUsed = false
+        val ghostActionRegex = Regex("\\b(playing|waiting|watching|tapping|checking|opening|moving|blocking|capturing|castling)\\b", RegexOption.IGNORE_CASE)
 
         try {
             for (step in 1..maxSteps) {
                 currentCoroutineContext().ensureActive()
+
+                // Always read fresh config so tool updates like set_realtime_mode take effect immediately!
+                val stepConfig = memory.loadConfig()
 
                 val statusMsg = "Step $step/$maxSteps — Observing..."
                 listener.onStatus(statusMsg, true)
@@ -94,12 +99,12 @@ class AgentOrchestrator(
 
                 val access = x24AccessibilityService.instance
                 if (access != null) {
-                    x24AccessibilityService.setRealtimeMode(config.realtimeMode)
+                    x24AccessibilityService.setRealtimeMode(stepConfig.realtimeMode)
                 }
                 val recentChanges = access?.peekRecentChangesForPrompt(maxItems = 3).orEmpty()
                 val screenSummary = when {
                     access == null -> "(Accessibility Service is disabled — screen layout unavailable.)"
-                    config.autoReadScreen -> access.captureSnapshotOrDiff(
+                    stepConfig.autoReadScreen -> access.captureSnapshotOrDiff(
                         maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES,
                         forceFull = (step == 1)
                     )
@@ -118,7 +123,7 @@ class AgentOrchestrator(
                 } else ""
 
                 val response = client.step(
-                    config = config,
+                    config = stepConfig,
                     history = conversationHistory,
                     screenSummary = screenSummary,
                     deviceSummary = commands.getDeviceStatusSummary(),
@@ -129,9 +134,34 @@ class AgentOrchestrator(
                 )
                 pendingScreenshot = null
 
+                // Guard against ghost moves ("Playing Nc6 now!" with empty tool_calls)
+                val looksLikeGhostAction = !ghostNudgeUsed &&
+                    step < maxSteps &&
+                    response.toolCalls.isEmpty() &&
+                    !response.expectReply &&
+                    !response.reply.trimEnd().endsWith("?") &&
+                    response.rawError == null &&
+                    ghostActionRegex.containsMatchIn(response.reply) &&
+                    (stepConfig.realtimeMode || response.reply.contains("wait", true) || response.reply.contains("playing ", true))
+
+                if (looksLikeGhostAction) {
+                    ghostNudgeUsed = true
+                    DiagnosticLog.log("AGENT", "Ghost action detected (empty tool_calls) -> auto-nudging once: \"${response.reply.take(100)}\"")
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "assistant")
+                        addProperty("content", response.reply)
+                    })
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "user")
+                        addProperty("content", "SYSTEM: You said you were acting or waiting (\"${response.reply.take(120)}\"), but returned empty tool_calls. Emit the actual tool_calls NOW with done=false, or reply honestly if you are completely finished.")
+                    })
+                    trimHistory(16)
+                    continue
+                }
+
                 if (response.reply.isNotBlank()) {
                     listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), response.reply))
-                    if (config.voiceOut && (response.done || response.toolCalls.isEmpty())) {
+                    if (stepConfig.voiceOut && (response.done || response.toolCalls.isEmpty())) {
                         listener.onSpeak(response.reply, response.expectReply)
                     }
                     conversationHistory.add(JsonObject().apply {
@@ -151,7 +181,7 @@ class AgentOrchestrator(
                     val cardId = UUID.randomUUID().toString()
 
                     // Safety confirmation check
-                    val confirmReq = SafetyGate.checkConfirmation(call, lastSnapshot, config.confirmSensitive)
+                    val confirmReq = SafetyGate.checkConfirmation(call, lastSnapshot, stepConfig.confirmSensitive)
                     if (confirmReq != null) {
                         listener.onStatus("Waiting for approval...", true)
                         AgentForegroundService.startOrUpdate(context, "Waiting for approval: ${confirmReq.title}")
