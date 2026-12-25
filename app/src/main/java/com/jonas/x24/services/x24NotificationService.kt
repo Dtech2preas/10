@@ -29,6 +29,12 @@ class x24NotificationService : NotificationListenerService() {
         val recentNotifications = CopyOnWriteArrayList<String>()
         @Volatile
         var instance: x24NotificationService? = null
+
+        @Volatile
+        var onMessageToReadAloud: ((sender: String, preview: String) -> Unit)? = null
+
+        @Volatile
+        private var lastSpokenAtMs: Long = 0L
     }
 
     override fun onListenerConnected() {
@@ -121,6 +127,39 @@ class x24NotificationService : NotificationListenerService() {
             recentNotifications.add(0, formatted)
             while (recentNotifications.size > 15) {
                 recentNotifications.removeAt(recentNotifications.lastIndex)
+            }
+
+            // Smart Notification Triage: read aloud ONLY if enabled + (headphones ON or screen locked)
+            try {
+                val cfg = com.jonas.x24.agent.LocalMemoryStore(this).loadConfig()
+                if (cfg.readNotifsAloud && cfg.voiceOut) {
+                    val ignored = cfg.ignoredNotifPackages.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                    val pkg = sbn.packageName.lowercase()
+                    val now = System.currentTimeMillis()
+                    if (ignored.none { pkg.contains(it) } && pkg != "android" && pkg != "com.android.systemui" && (now - lastSpokenAtMs) > 12_000L) {
+                        val km = getSystemService(android.app.KeyguardManager::class.java)
+                        val am = getSystemService(android.media.AudioManager::class.java)
+                        val isLocked = km?.isKeyguardLocked == true
+                        val hasHeadphones = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                            am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any {
+                                it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                    it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+                            } == true
+                        } else {
+                            @Suppress("DEPRECATION")
+                            am?.isWiredHeadsetOn == true || am?.isBluetoothA2dpOn == true
+                        }
+                        if (isLocked || hasHeadphones) {
+                            lastSpokenAtMs = now
+                            onMessageToReadAloud?.invoke(title.ifEmpty { sbn.packageName }, text.take(120))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
             }
         }
     }

@@ -11,8 +11,8 @@ android {
         applicationId "com.jonas.x24"
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName "2.9.0-jarvis"
+        versionCode 13
+        versionName "3.0.0-jarvis"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -125,7 +125,7 @@ class PermissionsActivity : AppCompatActivity() {
         val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
         addRow(
             title = "Keep Alive (Battery Unrestricted)",
-            desc = "Stops Android / OEM battery savers from killing Jarvis and disabling Accessibility in the background. Also lock Jarvis in Recents & enable Auto-start if your phone has it.",
+            desc = "Stops Android / OEM battery savers from killing Jarvis and disabling Accessibility in the background.",
             granted = batteryUnrestricted,
             actionLabel = "Allow"
         ) {
@@ -136,6 +136,22 @@ class PermissionsActivity : AppCompatActivity() {
                 )
             } catch (_: Exception) {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+
+        addRow(
+            title = "Xiaomi / HyperOS Keep-Alive Checklist",
+            desc = "In App Info: enable Autostart, set Battery Saver to 'No restrictions', and Lock Jarvis in Recents so HyperOS never disconnects Accessibility.",
+            granted = batteryUnrestricted && x24AccessibilityService.instance != null,
+            actionLabel = "App Info"
+        ) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.parse("package:$packageName"))
+                )
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         }
 

@@ -91,6 +91,7 @@ class SettingsActivity : AppCompatActivity() {
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
         val swProactive = findViewById<MaterialSwitch>(R.id.swProactive)
         val swShake = findViewById<MaterialSwitch>(R.id.swShake)
+        val swReadNotifsAloud = findViewById<MaterialSwitch>(R.id.swReadNotifsAloud)
         val etIgnoredNotifs = findViewById<TextInputEditText>(R.id.etIgnoredNotifs)
         val tvPauseLabel = findViewById<TextView>(R.id.tvPauseLabel)
         val sbPauseTimeout = findViewById<SeekBar>(R.id.sbPauseTimeout)
@@ -133,6 +134,7 @@ class SettingsActivity : AppCompatActivity() {
         swVoice.isChecked = cfg.voiceOut
         swProactive.isChecked = cfg.proactiveEnabled
         swShake.isChecked = cfg.shakeEnabled
+        swReadNotifsAloud.isChecked = cfg.readNotifsAloud
         etIgnoredNotifs.setText(cfg.ignoredNotifPackages)
         etTtsModel.setText(cfg.ttsModel)
 
@@ -236,7 +238,8 @@ class SettingsActivity : AppCompatActivity() {
             pauseTimeoutMs = currentPauseMs(),
             shakeEnabled = swShake.isChecked,
             ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty(),
-            realtimeMode = cfg.realtimeMode
+            realtimeMode = cfg.realtimeMode,
+            readNotifsAloud = swReadNotifsAloud.isChecked
         )
 
         btnTestVoice.setOnClickListener {

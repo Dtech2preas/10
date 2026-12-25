@@ -108,6 +108,14 @@ object JarvisSession : AgentListener {
                     postLocalAssistantMessage("Heads up ($appLabel): $note", speakIfEnabled = true)
                 }
             }
+            com.jonas.x24.services.x24NotificationService.onMessageToReadAloud = { sender, preview ->
+                scope.launch {
+                    if (!isRunning) {
+                        val line = "New message from $sender: $preview"
+                        postLocalAssistantMessage(line, speakIfEnabled = true)
+                    }
+                }
+            }
             val (apps, ctrls) = appMemory.getStats()
             DiagnosticLog.log("SYS", "Session ready | learned=$apps apps/$ctrls buttons | notes=${memory.getMemoryNotes().size}")
             initialized = true
@@ -139,6 +147,7 @@ object JarvisSession : AgentListener {
         }
 
         lastInteractionAt = System.currentTimeMillis()
+        com.jonas.x24.services.x24AccessibilityService.touchActivity()
         voice.stop()
 
         // Fast zero-token local voice shortcuts (<50ms, $0) when no screenshot is attached

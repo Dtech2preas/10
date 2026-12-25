@@ -47,6 +47,13 @@ class x24AccessibilityService : AccessibilityService() {
         private var realtimeEnabled: Boolean = false
 
         @Volatile
+        var lastActivityMs: Long = System.currentTimeMillis()
+
+        fun touchActivity() {
+            lastActivityMs = System.currentTimeMillis()
+        }
+
+        @Volatile
         var onScreenTriggerMatched: ((label: String, appLabel: String) -> Unit)? = null
 
         data class ScreenTrigger(
@@ -130,6 +137,7 @@ class x24AccessibilityService : AccessibilityService() {
 
     fun markActionCompleted() {
         lastActionTimeMs = System.currentTimeMillis()
+        touchActivity()
     }
 
     /**
@@ -685,6 +693,26 @@ class x24AccessibilityService : AccessibilityService() {
             ?: return false to "Element #$id not found in latest snapshot. Call read_screen first."
         tapCoords(el.centerX, el.centerY)
         return true to "Tapped #$id (${el.role} \"${el.label.take(40)}\") at (${el.centerX.toInt()},${el.centerY.toInt()})."
+    }
+
+    /**
+     * Zero-miss tap: verifies #id still matches expectLabel before tapping;
+     * if a scrolling list/move-bar shifted IDs, falls back cleanly to tapping by label!
+     */
+    fun tapElementByIdOrLabel(id: Int, expectLabel: String): Pair<Boolean, String> {
+        val expected = expectLabel.trim()
+        val el = lastSnapshot?.elements?.firstOrNull { it.id == id }
+        if (el != null && (expected.isEmpty() || el.label.contains(expected, ignoreCase = true))) {
+            tapCoords(el.centerX, el.centerY)
+            return true to "Tapped #$id (${el.role} \"${el.label.take(40)}\") at (${el.centerX.toInt()},${el.centerY.toInt()})."
+        }
+        if (expected.isNotEmpty() && clickNodeByText(expected)) {
+            return true to "ID #$id shifted — auto-recovered by tapping label \"$expected\"."
+        }
+        if (el != null) {
+            return false to "Element #$id is now \"${el.label.take(40)}\" (expected \"$expected\"). Call read_screen or tap_text."
+        }
+        return false to "Element #$id (\"$expected\") not found. Call read_screen or tap_text."
     }
 
     fun longPressElementById(id: Int): Pair<Boolean, String> {

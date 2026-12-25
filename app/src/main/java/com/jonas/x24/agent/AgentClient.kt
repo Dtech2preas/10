@@ -198,6 +198,10 @@ class AgentClient(private val context: Context? = null) {
         } catch (e: Exception) {
             if (e is java.io.IOException && e.message?.contains("Canceled", true) == true) {
                 AgentApiResponse("", emptyList(), true, "Cancelled")
+            } else if (!isRetry && (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException)) {
+                DiagnosticLog.log("REQ", "Transient network error (${e.javaClass.simpleName}) — retrying once in 1.5s")
+                try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
+                callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry = true, skipThinkingConfig = skipThinkingConfig)
             } else {
                 AgentApiResponse("Could not reach Gemini API: ${e.message}", emptyList(), true, e.message)
             }

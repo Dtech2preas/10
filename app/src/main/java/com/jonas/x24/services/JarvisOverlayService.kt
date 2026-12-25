@@ -61,6 +61,56 @@ class JarvisOverlayService : Service(), AgentListener {
     private var speech: SmartSpeechListener? = null
     private var shakeDetector: ShakeDetector? = null
     private var pendingNudgeText: String? = null
+    private var accessWarnedOnce: Boolean = false
+
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            try {
+                // 1. HyperOS / OEM Accessibility Watchdog (alerts once until reconnected)
+                val accessOn = x24AccessibilityService.instance != null
+                if (!accessOn) {
+                    if (!accessWarnedOnce) {
+                        accessWarnedOnce = true
+                        setOrbState("!", "#EF4444")
+                        DiagnosticLog.log("WATCH", "Accessibility disconnected while bubble active (HyperOS watchdog)")
+                        Toast.makeText(this@JarvisOverlayService, "Jarvis: Accessibility turned OFF — tap Perms to re-enable", Toast.LENGTH_LONG).show()
+                        if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning) {
+                            JarvisSession.voice.speak("Heads up, Accessibility got turned off. Re-enable it in Jarvis Permissions.", JarvisSession.memory.loadConfig())
+                        }
+                    }
+                } else if (accessWarnedOnce) {
+                    accessWarnedOnce = false
+                    if (!JarvisSession.isRunning && speech?.isListening() != true) {
+                        setOrbState("J", "#22D3EE")
+                        scheduleAutoDim()
+                    }
+                }
+
+                // 2. Budget-aware Real-Time Mode auto-sleep after 5 minutes idle
+                if (x24AccessibilityService.isRealtimeMode() && !JarvisSession.isRunning) {
+                    val idleMs = System.currentTimeMillis() - x24AccessibilityService.lastActivityMs
+                    if (idleMs > 5 * 60 * 1000L) {
+                        JarvisSession.memory.saveConfig(JarvisSession.memory.loadConfig().copy(realtimeMode = false))
+                        x24AccessibilityService.setRealtimeMode(false)
+                        DiagnosticLog.log("ACCESS", "Real-Time auto-slept after 5 min idle (battery/budget saver)")
+                    }
+                }
+
+                // 3. Persistent Deferred Task Queue ("when Wi-Fi / battery > 50%, run X")
+                if (!JarvisSession.isRunning) {
+                    val readyTasks = com.jonas.x24.agent.TaskQueueStore.popReadyTasks(this@JarvisOverlayService)
+                    if (readyTasks.isNotEmpty()) {
+                        val next = readyTasks.first()
+                        DiagnosticLog.log("QUEUE", "Triggering queued task [${next.id}]: ${next.prompt.take(80)}")
+                        JarvisSession.postLocalAssistantMessage("Running queued task: ${next.prompt}", speakIfEnabled = true)
+                        JarvisSession.submitUserPrompt(next.prompt)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            handler.postDelayed(this, 30_000L)
+        }
+    }
 
     private val autoDimRunnable = Runnable {
         if (!JarvisSession.isRunning && speech?.isListening() != true && currentConfirmId == null) {
@@ -145,6 +195,7 @@ class JarvisOverlayService : Service(), AgentListener {
             }
         }
         handler.postDelayed(nudgeCheckRunnable, 2 * 60 * 1000L)
+        handler.postDelayed(watchdogRunnable, 30_000L)
         DiagnosticLog.log("OVERLAY", "Floating bubble started (bubble-only mode)")
     }
 
@@ -164,6 +215,7 @@ class JarvisOverlayService : Service(), AgentListener {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(nudgeCheckRunnable)
+        handler.removeCallbacks(watchdogRunnable)
         handler.removeCallbacks(autoDimRunnable)
         shakeDetector?.stop()
         JarvisSession.onOverlayAutoListenRequested = null
@@ -475,6 +527,10 @@ class JarvisOverlayService : Service(), AgentListener {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val speakPi = PendingIntent.getService(
+            this, 2, Intent(this, JarvisOverlayService::class.java).setAction(ACTION_OPEN_AND_LISTEN),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val hidePi = PendingIntent.getService(
             this, 1, Intent(this, JarvisOverlayService::class.java).setAction(ACTION_HIDE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -485,6 +541,7 @@ class JarvisOverlayService : Service(), AgentListener {
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPi)
+            .addAction(android.R.drawable.ic_btn_speak_now, "Speak", speakPi)
             .addAction(R.drawable.ic_close, "Hide", hidePi)
             .build()
     }

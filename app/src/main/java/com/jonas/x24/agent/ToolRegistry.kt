@@ -87,9 +87,14 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
                     val id = call.getInt("id", -1)
+                    val expectLabel = call.getString("expect_label")
                     val snapBefore = access.getLastSnapshot()
                     val elBefore = access.getLastElement(id)
-                    val (ok, msg) = access.tapElementById(id)
+                    val (ok, msg) = if (expectLabel.isNotBlank()) {
+                        access.tapElementByIdOrLabel(id, expectLabel)
+                    } else {
+                        access.tapElementById(id)
+                    }
                     var outMsg = msg
                     if (ok) {
                         if (snapBefore != null && elBefore != null) {
@@ -102,6 +107,65 @@ class ToolRegistry(
                         outMsg += access.getPostActionDiff(snapBefore)
                     }
                     ToolResult(call.id, call.name, ok, outMsg)
+                }
+            }
+
+            "tap_sequence" -> {
+                if (access == null) {
+                    ToolResult(call.id, call.name, false, "Accessibility Service is off.")
+                } else {
+                    val targets = call.args.get("targets")?.takeIf { it.isJsonArray }?.asJsonArray
+                    if (targets == null || targets.size() == 0) {
+                        ToolResult(call.id, call.name, false, "Missing 'targets' array (e.g. [\"White Pawn on e2\",\"e4, empty\"]).")
+                    } else {
+                        val snapBefore = access.getLastSnapshot()
+                        val gapMs = call.getInt("gap_ms", if (x24AccessibilityService.isRealtimeMode()) 120 else 200).coerceIn(60, 1500).toLong()
+                        val log = StringBuilder()
+                        var allOk = true
+                        for (i in 0 until targets.size()) {
+                            val item = targets.get(i)
+                            val (ok, msg) = when {
+                                item.isJsonPrimitive -> {
+                                    val lbl = item.asString
+                                    val clicked = access.clickNodeByText(lbl)
+                                    clicked to (if (clicked) "Tapped \"$lbl\"" else "Label \"$lbl\" not found")
+                                }
+                                item.isJsonObject -> {
+                                    val obj = item.asJsonObject
+                                    when {
+                                        obj.has("text") -> {
+                                            val lbl = obj.get("text").asString
+                                            val clicked = access.clickNodeByText(lbl)
+                                            clicked to (if (clicked) "Tapped \"$lbl\"" else "Label \"$lbl\" not found")
+                                        }
+                                        obj.has("id") -> {
+                                            val tid = obj.get("id").asInt
+                                            val exp = obj.get("expect_label")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                                            access.tapElementByIdOrLabel(tid, exp)
+                                        }
+                                        obj.has("x") && obj.has("y") -> {
+                                            val x = obj.get("x").asFloat
+                                            val y = obj.get("y").asFloat
+                                            access.tapCoords(x, y)
+                                            true to "Tapped (${x.toInt()},${y.toInt()})"
+                                        }
+                                        else -> false to "Unsupported sequence item: $obj"
+                                    }
+                                }
+                                else -> false to "Unsupported sequence item"
+                            }
+                            log.append("${i + 1}. $msg\n")
+                            if (!ok) {
+                                allOk = false
+                                break
+                            }
+                            delay(gapMs)
+                        }
+                        delay(120L)
+                        access.markActionCompleted()
+                        val diff = access.getPostActionDiff(snapBefore)
+                        ToolResult(call.id, call.name, allOk, log.toString().trim() + diff)
+                    }
                 }
             }
 
@@ -343,6 +407,51 @@ class ToolRegistry(
                     val (ok, msg) = svc.replyToNotification(call.getInt("index", 1), call.getString("text"))
                     ToolResult(call.id, call.name, ok, msg)
                 }
+            }
+
+            "triage_notifications" -> {
+                val svc = x24NotificationService.instance
+                if (svc == null) {
+                    ToolResult(call.id, call.name, false, "Notification access is off.")
+                } else {
+                    val active = svc.getActiveEntries(memory.loadConfig().ignoredNotifPackages)
+                    if (active.isEmpty()) {
+                        ToolResult(call.id, call.name, true, "All clear — zero active notifications.")
+                    } else {
+                        val grouped = active.groupBy { it.packageName }
+                        val summary = grouped.entries.joinToString("\n") { (pkg, list) ->
+                            "[$pkg (${list.size})]\n" + list.joinToString("\n") { e ->
+                                "  #${e.index} ${e.title}: ${e.text.take(100)}${if (e.canReply) " [replyable]" else ""}"
+                            }
+                        }
+                        ToolResult(call.id, call.name, true, summary)
+                    }
+                }
+            }
+
+            "set_notif_read_aloud" -> {
+                val enabled = call.getBoolean("enabled", true)
+                memory.saveConfig(memory.loadConfig().copy(readNotifsAloud = enabled))
+                ToolResult(call.id, call.name, true, "Read notifications aloud (headphones/locked): ${if (enabled) "ON" else "OFF"}.")
+            }
+
+            // --- Persistent Deferred Task Queue ---
+            "queue_task" -> {
+                val (ok, msg) = TaskQueueStore.enqueue(
+                    context = context,
+                    prompt = call.getString("prompt"),
+                    condition = call.getString("condition", "wifi"),
+                    threshold = call.getInt("threshold", 50),
+                    delayMinutes = call.getInt("delay_minutes", 0)
+                )
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "list_queued_tasks" -> ToolResult(call.id, call.name, true, TaskQueueStore.formatList(context))
+
+            "cancel_queued_task" -> {
+                val (ok, msg) = TaskQueueStore.cancel(context, call.getString("id"))
+                ToolResult(call.id, call.name, ok, msg)
             }
 
             // --- Hardware & System ---

@@ -17,8 +17,9 @@ Screen perception & UI navigation:
 - wait_for_change {"timeout_seconds"?: number, "ignore_clocks"?: boolean, "watch_text"?: string} -> REAL-TIME EVENT WATCHER (0 LLM tokens while waiting!). Sleeps on Android AccessibilityEvent until meaningful UI changes (ignoring ticking MM:SS clocks by default) and returns the +added/-removed diff WITH updated live #ids so you can tap immediately without calling read_screen again!
 - set_realtime_mode {"enabled": boolean} -> Toggle high-speed Real-Time screen watch (60ms event debounce + 250ms active micro-poll, drains slightly more battery). Turn ON automatically during live games (like Chess), timed quizzes, or rapid UI updates; turn OFF when finished!
 - take_screenshot {} -> Request a one-shot screenshot for visual inspection on the next step.
-- tap_element {"id": number, "delay_ms"?: number} -> PREFERRED. Tap an element from the latest screen list by #id. Automatically returns an inline [Post-tap diff] with updated live #ids so you rarely need an extra read_screen!
-- tap_text {"text": string} -> Tap a visible button/label matching text (returns inline [Post-tap diff]).
+- tap_element {"id": number, "expect_label"?: string, "delay_ms"?: number} -> PREFERRED for indexed buttons. Pass "expect_label" whenever a list/move-bar may shift IDs — if shifted, Jarvis auto-recovers by tapping the label! Returns inline [Post-tap diff].
+- tap_sequence {"targets": [string | {"id": number, "expect_label"?: string} | {"x": number, "y": number}], "gap_ms"?: number} -> FAST COMBO! Execute 2+ taps in one single tool call (e.g. Chess move ["White Pawn on e2","e4, empty"]). Returns inline [Post-tap diff] at the end!
+- tap_text {"text": string} -> Tap a visible button/label matching text (PREFERRED on uniquely labeled grids like Chess squares). Returns inline [Post-tap diff].
 - tap_coords {"x": number, "y": number} -> Tap raw screen pixels if needed (returns inline [Post-tap diff]).
 - long_press {"id"?: number, "text"?: string, "x"?: number, "y"?: number}
 - input_text {"text": string, "id"?: number} -> Type into focused or specified input (never password fields).
@@ -41,7 +42,10 @@ Apps & web:
 
 Notifications (replies require user approval):
 - read_notifications {}
+- triage_notifications {} -> Grouped summary of active notifications (sender, preview, replyable #index).
+- set_notif_read_aloud {"enabled": boolean} -> Auto-read incoming messages aloud when headphones are connected or screen is locked.
 - reply_notification {"index": number, "text": string}
+- queue_task {"prompt": string, "condition": "wifi"|"charging"|"battery_above"|"battery_below"|"time", "threshold"?: number, "delay_minutes"?: number} / list_queued_tasks {} / cancel_queued_task {"id": string} -> Persistent deferred task queue (runs transparently once condition matches).
 
 Device & utilities:
 - set_flashlight {"on": boolean}
