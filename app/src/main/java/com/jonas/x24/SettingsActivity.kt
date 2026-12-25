@@ -5,6 +5,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -19,21 +21,32 @@ import com.jonas.x24.agent.AgentClient
 import com.jonas.x24.agent.AgentConfig
 import com.jonas.x24.agent.AiProvider
 import com.jonas.x24.agent.LocalMemoryStore
+import com.jonas.x24.agent.TtsEngine
+import com.jonas.x24.agent.VoiceEngine
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var memory: LocalMemoryStore
     private lateinit var tvMemoryList: TextView
+    private lateinit var voiceEngine: VoiceEngine
     private var selectedProvider: AiProvider = AiProvider.GEMINI
+    private var selectedTtsEngine: TtsEngine = TtsEngine.GEMINI_TTS
+    private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
+    private var selectedAndroidVoice: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
         memory = LocalMemoryStore(this)
+        voiceEngine = VoiceEngine(this)
         val cfg = memory.loadConfig()
         selectedProvider = cfg.provider
+        selectedTtsEngine = cfg.ttsEngine
+        selectedGeminiVoice = cfg.ttsVoice
+        selectedAndroidVoice = cfg.androidVoiceName
 
         val cgProvider = findViewById<ChipGroup>(R.id.cgProvider)
         val chipGemini = findViewById<Chip>(R.id.chipGemini)
@@ -56,6 +69,18 @@ class SettingsActivity : AppCompatActivity() {
         val swConfirm = findViewById<MaterialSwitch>(R.id.swConfirmSensitive)
         val swAutoScreen = findViewById<MaterialSwitch>(R.id.swAutoReadScreen)
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
+        val cgTtsEngine = findViewById<ChipGroup>(R.id.cgTtsEngine)
+        val chipTtsGemini = findViewById<Chip>(R.id.chipTtsGemini)
+        val chipTtsAndroid = findViewById<Chip>(R.id.chipTtsAndroid)
+        val btnPickVoice = findViewById<Button>(R.id.btnPickVoice)
+        val btnTestVoice = findViewById<Button>(R.id.btnTestVoice)
+        val tilTtsModel = findViewById<TextInputLayout>(R.id.tilTtsModel)
+        val etTtsModel = findViewById<TextInputEditText>(R.id.etTtsModel)
+        val layoutAndroidVoiceTune = findViewById<LinearLayout>(R.id.layoutAndroidVoiceTune)
+        val tvRateLabel = findViewById<TextView>(R.id.tvRateLabel)
+        val sbSpeechRate = findViewById<SeekBar>(R.id.sbSpeechRate)
+        val tvPitchLabel = findViewById<TextView>(R.id.tvPitchLabel)
+        val sbSpeechPitch = findViewById<SeekBar>(R.id.sbSpeechPitch)
         val btnSave = findViewById<Button>(R.id.btnSaveSettings)
 
         tvMemoryList = findViewById(R.id.tvMemoryList)
@@ -71,6 +96,104 @@ class SettingsActivity : AppCompatActivity() {
         swConfirm.isChecked = cfg.confirmSensitive
         swAutoScreen.isChecked = cfg.autoReadScreen
         swVoice.isChecked = cfg.voiceOut
+        etTtsModel.setText(cfg.ttsModel)
+
+        sbSpeechRate.progress = (((cfg.speechRate - 0.6f) / 0.8f) * 80f).toInt().coerceIn(0, 80)
+        sbSpeechPitch.progress = (((cfg.speechPitch - 0.7f) / 0.6f) * 60f).toInt().coerceIn(0, 60)
+
+        fun currentRate(): Float = 0.6f + (sbSpeechRate.progress / 80f) * 0.8f
+        fun currentPitch(): Float = 0.7f + (sbSpeechPitch.progress / 60f) * 0.6f
+
+        fun updateVoiceUi() {
+            val isGemini = selectedTtsEngine == TtsEngine.GEMINI_TTS
+            tilTtsModel.visibility = if (isGemini) View.VISIBLE else View.GONE
+            layoutAndroidVoiceTune.visibility = if (isGemini) View.GONE else View.VISIBLE
+            btnPickVoice.text = if (isGemini) {
+                "Voice: $selectedGeminiVoice"
+            } else {
+                if (selectedAndroidVoice.isBlank()) "Voice: Auto (best local)" else "Voice: ${selectedAndroidVoice.take(22)}"
+            }
+            tvRateLabel.text = String.format(Locale.US, "Speed: %.2fx", currentRate())
+            tvPitchLabel.text = String.format(Locale.US, "Pitch: %.2fx", currentPitch())
+        }
+
+        when (selectedTtsEngine) {
+            TtsEngine.GEMINI_TTS -> chipTtsGemini.isChecked = true
+            TtsEngine.ANDROID_TTS -> chipTtsAndroid.isChecked = true
+        }
+        updateVoiceUi()
+
+        cgTtsEngine.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedTtsEngine = if (checkedIds.firstOrNull() == R.id.chipTtsAndroid) {
+                TtsEngine.ANDROID_TTS
+            } else {
+                TtsEngine.GEMINI_TTS
+            }
+            updateVoiceUi()
+        }
+
+        val seekListener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) = updateVoiceUi()
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        }
+        sbSpeechRate.setOnSeekBarChangeListener(seekListener)
+        sbSpeechPitch.setOnSeekBarChangeListener(seekListener)
+
+        btnPickVoice.setOnClickListener {
+            if (selectedTtsEngine == TtsEngine.GEMINI_TTS) {
+                val labels = VoiceEngine.GEMINI_VOICES.map { it.second }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Choose Gemini Voice")
+                    .setItems(labels) { _, idx ->
+                        selectedGeminiVoice = VoiceEngine.GEMINI_VOICES[idx].first
+                        updateVoiceUi()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            } else {
+                val voices = voiceEngine.getAvailableAndroidVoices()
+                if (voices.isEmpty()) {
+                    Toast.makeText(this, "No extra system voices found yet; Auto will pick the best available.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val labels = (listOf("Auto (best local)") + voices.map { "${it.name} (${it.locale.displayLanguage})" }).toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Choose Phone Voice")
+                    .setItems(labels) { _, idx ->
+                        selectedAndroidVoice = if (idx == 0) "" else voices[idx - 1].name
+                        updateVoiceUi()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+
+        fun buildCurrentConfig(): AgentConfig = AgentConfig(
+            provider = selectedProvider,
+            workerUrl = etWorkerUrl.text?.toString().orEmpty(),
+            apiKey = etApiKey.text?.toString().orEmpty(),
+            model = etModel.text?.toString().orEmpty(),
+            visionModel = etVisionModel.text?.toString().orEmpty(),
+            maxSteps = etMaxSteps.text?.toString()?.toIntOrNull() ?: 8,
+            confirmSensitive = swConfirm.isChecked,
+            voiceOut = swVoice.isChecked,
+            autoReadScreen = swAutoScreen.isChecked,
+            ttsEngine = selectedTtsEngine,
+            ttsVoice = selectedGeminiVoice,
+            ttsModel = etTtsModel.text?.toString().orEmpty(),
+            androidVoiceName = selectedAndroidVoice,
+            speechRate = currentRate(),
+            speechPitch = currentPitch()
+        )
+
+        btnTestVoice.setOnClickListener {
+            voiceEngine.speak(
+                "Systems online. Jarvis is ready whenever you need me.",
+                buildCurrentConfig(),
+                forcePreview = true
+            )
+        }
 
         fun applyProviderUi(provider: AiProvider, swapDefaultModel: Boolean) {
             selectedProvider = provider
@@ -163,17 +286,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         btnSave.setOnClickListener {
-            val updated = AgentConfig(
-                provider = selectedProvider,
-                workerUrl = etWorkerUrl.text?.toString().orEmpty(),
-                apiKey = etApiKey.text?.toString().orEmpty(),
-                model = etModel.text?.toString().orEmpty(),
-                visionModel = etVisionModel.text?.toString().orEmpty(),
-                maxSteps = etMaxSteps.text?.toString()?.toIntOrNull() ?: 8,
-                confirmSensitive = swConfirm.isChecked,
-                voiceOut = swVoice.isChecked,
-                autoReadScreen = swAutoScreen.isChecked
-            )
+            val updated = buildCurrentConfig()
             memory.saveConfig(updated)
             Toast.makeText(this, "Saved (${selectedProvider.label}).", Toast.LENGTH_SHORT).show()
             finish()
@@ -194,6 +307,11 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         renderNotes()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        voiceEngine.shutdown()
     }
 
     private fun renderNotes() {

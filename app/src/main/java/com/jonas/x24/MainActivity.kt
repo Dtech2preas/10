@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
@@ -25,9 +24,9 @@ import com.jonas.x24.agent.ConfirmationRequest
 import com.jonas.x24.agent.LocalMemoryStore
 import com.jonas.x24.agent.TermuxBridge
 import com.jonas.x24.agent.TimelineItem
+import com.jonas.x24.agent.VoiceEngine
 import com.jonas.x24.commands.CommandManager
 import com.jonas.x24.ui.TimelineAdapter
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +37,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var memory: LocalMemoryStore
     private lateinit var orchestrator: AgentOrchestrator
     private lateinit var adapter: TimelineAdapter
+    private lateinit var voiceEngine: VoiceEngine
 
     private lateinit var rvTimeline: RecyclerView
     private lateinit var tvStatus: TextView
@@ -47,7 +47,6 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var chipScreenshot: Chip
     private lateinit var chipVoice: Chip
 
-    private var tts: TextToSpeech? = null
     private var isRunning = false
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val confirmItems = ConcurrentHashMap<String, TimelineItem.ConfirmCard>()
@@ -77,6 +76,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         setContentView(R.layout.activity_main)
 
         memory = LocalMemoryStore(this)
+        voiceEngine = VoiceEngine(this)
         val commands = CommandManager(this)
         val termux = TermuxBridge(this)
         val client = AgentClient()
@@ -96,12 +96,6 @@ class MainActivity : AppCompatActivity(), AgentListener {
         rvTimeline.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         rvTimeline.adapter = adapter
 
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.getDefault()
-            }
-        }
-
         findViewById<MaterialButton>(R.id.btnPermissions).setOnClickListener {
             startActivity(Intent(this, PermissionsActivity::class.java))
         }
@@ -109,12 +103,14 @@ class MainActivity : AppCompatActivity(), AgentListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         findViewById<ImageButton>(R.id.btnClear).setOnClickListener {
+            voiceEngine.stop()
             orchestrator.cancelActiveRun()
             orchestrator.clearHistory()
             adapter.setItems(emptyList())
             showWelcomeMessage()
         }
         findViewById<MaterialButton>(R.id.btnMic).setOnClickListener {
+            voiceEngine.stop()
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 startVoiceInput()
             } else {
@@ -122,6 +118,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
             }
         }
         btnSend.setOnClickListener {
+            voiceEngine.stop()
             if (isRunning) {
                 orchestrator.cancelActiveRun()
             } else {
@@ -148,7 +145,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        tts?.shutdown()
+        voiceEngine.shutdown()
         pendingConfirmations.values.forEach { it.complete(false) }
         pendingConfirmations.clear()
     }
@@ -247,7 +244,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
     override fun onSpeak(text: String) {
         runOnUiThread {
-            tts?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, null, "jarvis_tts")
+            voiceEngine.speak(text, memory.loadConfig())
         }
     }
 }

@@ -13,6 +13,16 @@ enum class AiProvider(val id: String, val label: String) {
     }
 }
 
+enum class TtsEngine(val id: String, val label: String) {
+    GEMINI_TTS("gemini_tts", "Gemini Neural Voice"),
+    ANDROID_TTS("android_tts", "Phone System Voice");
+
+    companion object {
+        fun fromId(id: String?): TtsEngine =
+            values().firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI_TTS
+    }
+}
+
 data class AgentConfig(
     val provider: AiProvider = AiProvider.GEMINI,
     val workerUrl: String = "",
@@ -21,8 +31,14 @@ data class AgentConfig(
     val visionModel: String = "@cf/meta/llama-3.2-11b-vision-instruct",
     val maxSteps: Int = 8,
     val confirmSensitive: Boolean = true,
-    val voiceOut: Boolean = false,
-    val autoReadScreen: Boolean = true
+    val voiceOut: Boolean = true,
+    val autoReadScreen: Boolean = true,
+    val ttsEngine: TtsEngine = TtsEngine.GEMINI_TTS,
+    val ttsVoice: String = "Charon",
+    val ttsModel: String = "gemini-2.5-flash-preview-tts",
+    val androidVoiceName: String = "",
+    val speechRate: Float = 1.0f,
+    val speechPitch: Float = 0.94f
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()
