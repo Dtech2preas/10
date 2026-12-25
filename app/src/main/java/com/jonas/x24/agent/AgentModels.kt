@@ -20,7 +20,7 @@ enum class TtsEngine(val id: String, val label: String) {
 
     companion object {
         fun fromId(id: String?): TtsEngine =
-            values().firstOrNull { it.id.equals(id, ignoreCase = true) } ?: HYBRID
+            values().firstOrNull { it.id.equals(id, ignoreCase = true) } ?: ANDROID_TTS
     }
 }
 
@@ -36,7 +36,7 @@ data class AgentConfig(
     val autoReadScreen: Boolean = true,
     val proactiveEnabled: Boolean = true,
     val overlayEnabled: Boolean = false,
-    val ttsEngine: TtsEngine = TtsEngine.GEMINI_TTS,
+    val ttsEngine: TtsEngine = TtsEngine.ANDROID_TTS,
     val ttsVoice: String = "Charon",
     val ttsModel: String = "gemini-2.5-flash-preview-tts",
     val androidVoiceName: String = "",

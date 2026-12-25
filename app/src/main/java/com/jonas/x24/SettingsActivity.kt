@@ -41,7 +41,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvTokenMeter: TextView
     private lateinit var voiceEngine: VoiceEngine
     private var selectedProvider: AiProvider = AiProvider.GEMINI
-    private var selectedTtsEngine: TtsEngine = TtsEngine.GEMINI_TTS
+    private var selectedTtsEngine: TtsEngine = TtsEngine.ANDROID_TTS
     private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
     private var selectedAndroidVoice: String = ""
 
@@ -170,9 +170,9 @@ class SettingsActivity : AppCompatActivity() {
 
         cgTtsEngine.setOnCheckedStateChangeListener { _, checkedIds ->
             selectedTtsEngine = when (checkedIds.firstOrNull()) {
-                R.id.chipTtsAndroid -> TtsEngine.ANDROID_TTS
+                R.id.chipTtsHybrid -> TtsEngine.HYBRID
                 R.id.chipTtsGemini -> TtsEngine.GEMINI_TTS
-                else -> TtsEngine.HYBRID
+                else -> TtsEngine.ANDROID_TTS
             }
             updateVoiceUi()
         }

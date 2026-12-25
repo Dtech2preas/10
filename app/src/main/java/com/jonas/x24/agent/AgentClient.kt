@@ -48,17 +48,18 @@ class AgentClient(private val context: Context? = null) {
         deviceSummary: String,
         memoryNotes: String,
         appLayoutMemory: String,
-        screenshotBase64: String?
+        screenshotBase64: String?,
+        recentChanges: String = ""
     ): AgentApiResponse = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         DiagnosticLog.log(
             "REQ",
-            "provider=${config.provider.id} model=${config.model} history=${history.size()} screenChars=${screenSummary.length} layoutMemChars=${appLayoutMemory.length} hasShot=${screenshotBase64 != null}"
+            "provider=${config.provider.id} model=${config.model} history=${history.size()} screenChars=${screenSummary.length} layoutMemChars=${appLayoutMemory.length} changesChars=${recentChanges.length} hasShot=${screenshotBase64 != null}"
         )
         val result = when (config.provider) {
-            AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
-            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
-            AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
+            AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
+            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
+            AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
         }
         val elapsed = System.currentTimeMillis() - startedAt
         val toolsStr = result.toolCalls.joinToString(",") { "${it.name}(${it.args})" }
@@ -78,7 +79,9 @@ class AgentClient(private val context: Context? = null) {
         deviceSummary: String,
         memoryNotes: String,
         appLayoutMemory: String,
-        screenshotBase64: String?
+        screenshotBase64: String?,
+        recentChanges: String = "",
+        isRetry: Boolean = false
     ): AgentApiResponse {
         val apiKey = config.apiKey.trim()
         if (apiKey.isEmpty()) {
@@ -94,7 +97,7 @@ class AgentClient(private val context: Context? = null) {
             .removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory)
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges)
 
         val contents = JsonArray()
         for (el in history) {
@@ -141,7 +144,7 @@ class AgentClient(private val context: Context? = null) {
             })
             add("contents", contents)
             add("generationConfig", JsonObject().apply {
-                addProperty("responseMimeType", "application/json")
+                if (!isRetry) addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
                 addProperty("maxOutputTokens", 8192)
             })
@@ -168,7 +171,12 @@ class AgentClient(private val context: Context? = null) {
                             rawError = body
                         )
                     }
-                    parseGeminiResponse(body, model)
+                    val parsed = parseGeminiResponse(body, model)
+                    if (!isRetry && parsed.rawError?.contains("MALFORMED_FUNCTION_CALL") == true) {
+                        DiagnosticLog.log("REQ", "Retrying Gemini once without responseMimeType after MALFORMED_FUNCTION_CALL")
+                        return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry = true)
+                    }
+                    parsed
                 }
             } finally {
                 if (activeCall === call) activeCall = null
@@ -255,7 +263,8 @@ class AgentClient(private val context: Context? = null) {
         deviceSummary: String,
         memoryNotes: String,
         appLayoutMemory: String,
-        screenshotBase64: String?
+        screenshotBase64: String?,
+        recentChanges: String = ""
     ): AgentApiResponse {
         val rawEndpoint = config.workerUrl.trim().trimEnd('/')
         val apiKey = config.apiKey.trim()
@@ -276,7 +285,7 @@ class AgentClient(private val context: Context? = null) {
             else -> "$rawEndpoint/models/chat/completions?api-version=2024-05-01-preview"
         }
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory)
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges)
         val messages = JsonArray().apply {
             add(JsonObject().apply {
                 addProperty("role", "system")
@@ -358,7 +367,8 @@ class AgentClient(private val context: Context? = null) {
         deviceSummary: String,
         memoryNotes: String,
         appLayoutMemory: String,
-        screenshotBase64: String?
+        screenshotBase64: String?,
+        recentChanges: String = ""
     ): AgentApiResponse {
         val baseUrl = config.workerUrl.trim().trimEnd('/')
         if (baseUrl.isEmpty()) {
@@ -377,6 +387,7 @@ class AgentClient(private val context: Context? = null) {
             addProperty("device_status", deviceSummary)
             addProperty("memory", memoryNotes)
             addProperty("app_layout_memory", appLayoutMemory)
+            if (recentChanges.isNotBlank()) addProperty("recent_changes", recentChanges)
             if (screenshotBase64 != null) {
                 addProperty("screenshot_base64", screenshotBase64)
             }

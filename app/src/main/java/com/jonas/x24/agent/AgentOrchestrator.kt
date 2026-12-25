@@ -44,11 +44,13 @@ class AgentOrchestrator(
         while (conversationHistory.size() > 0) conversationHistory.remove(0)
     }
 
-    fun cancelActiveRun() {
+    fun cancelActiveRun(stopService: Boolean = true) {
         client.cancelInFlight()
         activeJob?.cancel()
-        AgentForegroundService.stop(context)
-        listener.onStatus("Stopped", false)
+        if (stopService) {
+            AgentForegroundService.stop(context)
+            listener.onStatus("Stopped", false)
+        }
     }
 
     suspend fun runTurn(
@@ -56,8 +58,9 @@ class AgentOrchestrator(
         attachScreenshot: Boolean = false,
         preloadedScreenshotBase64: String? = null
     ) = coroutineScope {
-        activeJob = currentCoroutineContext()[Job]
-        AgentForegroundService.onStopRequested = { cancelActiveRun() }
+        val myJob = currentCoroutineContext()[Job]
+        activeJob = myJob
+        AgentForegroundService.onStopRequested = { cancelActiveRun(stopService = true) }
 
         val config = memory.loadConfig()
         val msgId = UUID.randomUUID().toString()
@@ -90,6 +93,7 @@ class AgentOrchestrator(
                 AgentForegroundService.startOrUpdate(context, statusMsg)
 
                 val access = x24AccessibilityService.instance
+                val recentChanges = access?.peekRecentChangesForPrompt(maxItems = 3).orEmpty()
                 val screenSummary = when {
                     access == null -> "(Accessibility Service is disabled — screen layout unavailable.)"
                     config.autoReadScreen -> access.captureSnapshotOrDiff(maxNodes = 85, forceFull = (step == 1))
@@ -114,7 +118,8 @@ class AgentOrchestrator(
                     deviceSummary = commands.getDeviceStatusSummary(),
                     memoryNotes = memory.formatMemoryForPrompt(),
                     appLayoutMemory = appLayoutMemory,
-                    screenshotBase64 = pendingScreenshot
+                    screenshotBase64 = pendingScreenshot,
+                    recentChanges = recentChanges
                 )
                 pendingScreenshot = null
 
@@ -191,9 +196,12 @@ class AgentOrchestrator(
         } catch (_: CancellationException) {
             listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), "Stopped."))
         } finally {
-            activeJob = null
-            AgentForegroundService.stop(context)
-            listener.onStatus("Ready", false)
+            // Only stop foreground service if we are still the latest run (prevents rapid-restart crash!)
+            if (activeJob === myJob) {
+                activeJob = null
+                AgentForegroundService.stop(context)
+                listener.onStatus("Ready", false)
+            }
         }
     }
 

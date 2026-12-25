@@ -134,8 +134,9 @@ object JarvisSession : AgentListener {
         lastInteractionAt = System.currentTimeMillis()
         voice.stop()
         // Prevent two turns from fighting over the screen at the same time
+        // Keep foreground service alive while replacing the job to avoid ForegroundServiceDidNotStartInTimeException
         if (isRunning) {
-            orchestrator.cancelActiveRun()
+            orchestrator.cancelActiveRun(stopService = false)
         }
         scope.launch {
             orchestrator.runTurn(

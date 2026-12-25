@@ -141,7 +141,12 @@ class VoiceEngine(private val context: Context) {
         stop()
 
         val hasGemini = config.provider == AiProvider.GEMINI && config.apiKey.isNotBlank()
-        val useGemini = hasGemini && when (config.ttsEngine) {
+        val isStatusOrError = clean.startsWith("Gemini API ", true) ||
+            clean.startsWith("Gemini returned ", true) ||
+            clean.startsWith("Could not reach ", true) ||
+            clean.startsWith("Stopped", true) ||
+            clean.startsWith("Failed to parse ", true)
+        val useGemini = hasGemini && !isStatusOrError && when (config.ttsEngine) {
             TtsEngine.GEMINI_TTS -> true
             TtsEngine.ANDROID_TTS -> false
             TtsEngine.HYBRID -> clean.length > 85 // instant Phone Voice for short replies, Studio voice for longer answers!
@@ -219,7 +224,7 @@ class VoiceEngine(private val context: Context) {
             add("contents", JsonArray().apply {
                 add(JsonObject().apply {
                     add("parts", JsonArray().apply {
-                        add(JsonObject().apply { addProperty("text", text) })
+                        add(JsonObject().apply { addProperty("text", "Read the following transcript aloud verbatim with no extra words:\n$text") })
                     })
                 })
             })

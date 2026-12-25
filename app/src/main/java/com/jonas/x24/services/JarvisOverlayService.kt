@@ -21,7 +21,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -39,8 +38,13 @@ import com.jonas.x24.agent.TimelineItem
 import kotlin.math.abs
 
 /**
- * Draggable Floating Jarvis Bubble overlay + expandable voice/text/approval card
- * that works over any app without leaving what you're doing.
+ * Bubble-only floating Jarvis orb overlay.
+ *
+ * No small text chat card pops up over apps (keeps the screen unobstructed and prevents
+ * confusing the Accessibility tree). Voice replies play instantly via Phone Voice.
+ * - Tap bubble: speak / finish speaking / stop active task
+ * - Long-press bubble: open full Jarvis app (logs, chat, config)
+ * - Tiny floating Approve / Deny pill appears ONLY when SafetyGate needs confirmation
  */
 class JarvisOverlayService : Service(), AgentListener {
 
@@ -50,22 +54,16 @@ class JarvisOverlayService : Service(), AgentListener {
     private var bubbleView: TextView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
 
-    private var cardView: LinearLayout? = null
-    private var cardParams: WindowManager.LayoutParams? = null
-    private var tvCardStatus: TextView? = null
-    private var tvCardReply: TextView? = null
-    private var etCardInput: EditText? = null
-    private var layoutConfirm: LinearLayout? = null
+    private var confirmPill: LinearLayout? = null
     private var tvConfirmInfo: TextView? = null
     private var currentConfirmId: String? = null
 
     private var speech: SmartSpeechListener? = null
     private var shakeDetector: ShakeDetector? = null
-    private var isCardOpen = false
     private var pendingNudgeText: String? = null
 
     private val autoDimRunnable = Runnable {
-        if (!isCardOpen && !JarvisSession.isRunning) {
+        if (!JarvisSession.isRunning && speech?.isListening() != true && currentConfirmId == null) {
             bubbleView?.animate()?.alpha(0.42f)?.setDuration(350L)?.start()
         }
     }
@@ -73,11 +71,11 @@ class JarvisOverlayService : Service(), AgentListener {
     private val nudgeCheckRunnable = object : Runnable {
         override fun run() {
             try {
-                if (!JarvisSession.isRunning && !isCardOpen) {
+                if (!JarvisSession.isRunning && speech?.isListening() != true) {
                     val nudge = JarvisSession.proactive.checkBackgroundNudge()
                     if (!nudge.isNullOrBlank()) {
                         pendingNudgeText = nudge
-                        setOrbColor("#F59E0B") // warm amber pulse
+                        setOrbState("!", "#F59E0B")
                         DiagnosticLog.log("OVERLAY", "Proactive nudge queued: $nudge")
                         Toast.makeText(this@JarvisOverlayService, "Jarvis: $nudge", Toast.LENGTH_LONG).show()
                     }
@@ -99,30 +97,32 @@ class JarvisOverlayService : Service(), AgentListener {
         speech = SmartSpeechListener(
             context = this,
             pauseTimeoutMs = JarvisSession.memory.loadConfig().pauseTimeoutMs,
-            onPartial = { partial ->
-                handler.post {
-                    tvCardStatus?.text = "Listening..."
-                    etCardInput?.setText(partial)
-                    setOrbColor("#F59E0B")
-                }
+            onPartial = { _ ->
+                handler.post { setOrbState("…", "#F59E0B") }
             },
             onFinal = { text ->
                 handler.post {
-                    etCardInput?.setText("")
-                    tvCardReply?.text = "You: $text"
+                    setOrbState("•", "#10B981")
                     JarvisSession.submitUserPrompt(text)
                 }
             },
-            onState = { listening, msg ->
+            onState = { listening, _ ->
                 handler.post {
-                    tvCardStatus?.text = msg
-                    setOrbColor(if (listening) "#F59E0B" else if (JarvisSession.isRunning) "#10B981" else "#22D3EE")
+                    when {
+                        listening -> setOrbState("…", "#F59E0B")
+                        currentConfirmId != null -> setOrbState("?", "#F59E0B")
+                        JarvisSession.isRunning -> setOrbState("•", "#10B981")
+                        else -> {
+                            setOrbState("J", "#22D3EE")
+                            scheduleAutoDim()
+                        }
+                    }
                 }
             }
         )
 
         ensureChannel()
-        startForeground(NOTIF_ID, buildNotification("Floating bubble active"))
+        startForeground(NOTIF_ID, buildNotification("Floating bubble active (tap to speak)"))
 
         if (!Settings.canDrawOverlays(this)) {
             DiagnosticLog.log("OVERLAY", "Missing SYSTEM_ALERT_WINDOW permission")
@@ -135,23 +135,17 @@ class JarvisOverlayService : Service(), AgentListener {
         scheduleAutoDim()
         if (JarvisSession.memory.loadConfig().shakeEnabled) {
             shakeDetector = ShakeDetector(this) {
-                handler.post {
-                    wakeOrb()
-                    if (!isCardOpen) showCard()
-                    startListening()
-                }
+                handler.post { startListening() }
             }.also { it.start() }
         }
         JarvisSession.onOverlayAutoListenRequested = { forConfirm ->
             handler.post {
-                if (isCardOpen) {
-                    tvCardStatus?.text = if (forConfirm) "Say yes or no..." else "Listening for follow-up..."
-                    speech?.start()
-                }
+                if (forConfirm) syncConfirmPill()
+                startListening()
             }
         }
         handler.postDelayed(nudgeCheckRunnable, 2 * 60 * 1000L)
-        DiagnosticLog.log("OVERLAY", "Floating bubble started")
+        DiagnosticLog.log("OVERLAY", "Floating bubble started (bubble-only mode)")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -161,10 +155,7 @@ class JarvisOverlayService : Service(), AgentListener {
                 return START_NOT_STICKY
             }
             ACTION_OPEN_AND_LISTEN -> {
-                if (bubbleView != null) {
-                    showCard()
-                    startListening()
-                }
+                if (bubbleView != null) startListening()
             }
         }
         return START_STICKY
@@ -217,6 +208,7 @@ class JarvisOverlayService : Service(), AgentListener {
             dp(54),
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -244,6 +236,7 @@ class JarvisOverlayService : Service(), AgentListener {
                     startX = params.x
                     startY = params.y
                     moved = false
+                    wakeOrb()
                     handler.postDelayed(longPress, 600L)
                     true
                 }
@@ -262,24 +255,12 @@ class JarvisOverlayService : Service(), AgentListener {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(longPress)
                     if (!moved) {
-                        if (isCardOpen) {
-                            hideCard()
-                        } else {
-                            showCard()
-                            val nudge = pendingNudgeText
-                            if (!nudge.isNullOrBlank()) {
-                                pendingNudgeText = null
-                                tvCardReply?.text = nudge
-                                JarvisSession.postLocalAssistantMessage(nudge, speakIfEnabled = true, expectReply = true)
-                            } else {
-                                startListening()
-                            }
-                        }
+                        handleBubbleTap()
                     } else {
-                        // Snap to nearest horizontal edge
                         val screenW = resources.displayMetrics.widthPixels
                         params.x = if (params.x + dp(27) < screenW / 2) dp(8) else screenW - dp(62)
                         try { wm.updateViewLayout(orb, params) } catch (_: Exception) {}
+                        scheduleAutoDim()
                     }
                     true
                 }
@@ -297,6 +278,28 @@ class JarvisOverlayService : Service(), AgentListener {
         }
     }
 
+    private fun handleBubbleTap() {
+        when {
+            speech?.isListening() == true -> {
+                speech?.finishNow()
+            }
+            JarvisSession.isRunning -> {
+                JarvisSession.cancelRun()
+                setOrbState("J", "#22D3EE")
+                scheduleAutoDim()
+            }
+            else -> {
+                val nudge = pendingNudgeText
+                if (!nudge.isNullOrBlank()) {
+                    pendingNudgeText = null
+                    JarvisSession.postLocalAssistantMessage(nudge, speakIfEnabled = true, expectReply = true)
+                } else {
+                    startListening()
+                }
+            }
+        }
+    }
+
     private fun wakeOrb() {
         handler.removeCallbacks(autoDimRunnable)
         bubbleView?.animate()?.alpha(1.0f)?.setDuration(150L)?.start()
@@ -307,201 +310,117 @@ class JarvisOverlayService : Service(), AgentListener {
         handler.postDelayed(autoDimRunnable, 6000L)
     }
 
-    private fun setOrbColor(hex: String) {
+    private fun setOrbState(glyph: String, hex: String) {
         wakeOrb()
+        bubbleView?.text = glyph
         val bg = bubbleView?.background as? GradientDrawable ?: return
         bg.setColor(Color.parseColor(hex))
-        if (hex == "#22D3EE" && !isCardOpen) scheduleAutoDim()
     }
 
-    private fun showCard() {
-        if (cardView != null) {
-            isCardOpen = true
-            cardView?.visibility = View.VISIBLE
-            syncPendingConfirm()
+    private fun syncConfirmPill() {
+        val pending = JarvisSession.getPendingConfirmation()
+        if (pending == null || pending.resolved) {
+            hideConfirmPill()
             return
         }
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#EE131B2E"))
-                setStroke(dp(1), Color.parseColor("#22D3EE"))
-            }
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val status = TextView(this).apply {
-            text = JarvisSession.currentStatus
-            textSize = 12f
-            setTextColor(Color.parseColor("#22D3EE"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val btnOpen = miniButton("App") {
-            hideCard()
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        val btnClose = miniButton("X") { hideCard() }
-        header.addView(status)
-        header.addView(btnOpen)
-        header.addView(btnClose)
-        container.addView(header)
-
-        val reply = TextView(this).apply {
-            text = JarvisSession.lastAssistantReply.ifBlank { "Tap Mic or type below." }
-            textSize = 13f
-            setTextColor(Color.parseColor("#F1F5F9"))
-            maxLines = 5
-            setPadding(0, dp(6), 0, dp(8))
-        }
-        container.addView(reply)
-
-        // Inline Approve / Deny row (hidden unless a confirmation is pending)
-        val confirmRow = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#0B101B"))
-                setStroke(dp(1), Color.parseColor("#F59E0B"))
-            }
-        }
-        val confirmText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#F59E0B"))
-        }
-        val confirmBtns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
-        confirmBtns.addView(miniButton("Deny") {
-            JarvisSession.resolveConfirmation(currentConfirmId, false)
-            confirmRow.visibility = View.GONE
-        })
-        confirmBtns.addView(miniButton("Approve") {
-            JarvisSession.resolveConfirmation(currentConfirmId, true)
-            confirmRow.visibility = View.GONE
-        })
-        confirmRow.addView(confirmText)
-        confirmRow.addView(confirmBtns)
-        container.addView(confirmRow)
-
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        val input = EditText(this).apply {
-            hint = "Ask Jarvis..."
-            setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextColor(Color.parseColor("#F1F5F9"))
-            textSize = 13f
-            maxLines = 2
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val btnMic = miniButton("Mic") {
-            if (speech?.isListening() == true) speech?.finishNow() else startListening()
-        }
-        val btnSend = miniButton("Go") {
-            if (JarvisSession.isRunning) {
-                JarvisSession.cancelRun()
-            } else {
-                val txt = input.text.toString().trim()
-                if (txt.isNotEmpty()) {
-                    input.setText("")
-                    JarvisSession.submitUserPrompt(txt)
-                } else {
-                    startListening()
+        currentConfirmId = pending.id
+        setOrbState("?", "#F59E0B")
+        val label = "${pending.request.title}: ${pending.request.summary}".take(90)
+        if (confirmPill == null) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(Color.parseColor("#EE0B101B"))
+                    setStroke(dp(1), Color.parseColor("#F59E0B"))
                 }
             }
-        }
-        inputRow.addView(input)
-        inputRow.addView(btnMic)
-        inputRow.addView(btnSend)
-        container.addView(inputRow)
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 11f
+                maxLines = 2
+                setTextColor(Color.parseColor("#F59E0B"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnDeny = pillButton("No", "#EF4444") {
+                JarvisSession.resolveConfirmation(currentConfirmId, false)
+                hideConfirmPill()
+            }
+            val btnOk = pillButton("Yes", "#10B981") {
+                JarvisSession.resolveConfirmation(currentConfirmId, true)
+                hideConfirmPill()
+            }
+            row.addView(tv)
+            row.addView(btnDeny)
+            row.addView(btnOk)
 
-        val params = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.90).toInt(),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(90)
-        }
-
-        tvCardStatus = status
-        tvCardReply = reply
-        etCardInput = input
-        layoutConfirm = confirmRow
-        tvConfirmInfo = confirmText
-        cardView = container
-        cardParams = params
-        isCardOpen = true
-
-        try {
-            wm.addView(container, params)
-            syncPendingConfirm()
-        } catch (e: Exception) {
-            DiagnosticLog.err("OVERLAY", "Failed to add card view", e)
+            val lp = WindowManager.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.86).toInt(),
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = dp(76)
+            }
+            tvConfirmInfo = tv
+            confirmPill = row
+            try {
+                wm.addView(row, lp)
+            } catch (e: Exception) {
+                DiagnosticLog.err("OVERLAY", "Failed to add confirm pill", e)
+            }
+        } else {
+            tvConfirmInfo?.text = label
+            confirmPill?.visibility = View.VISIBLE
         }
     }
 
-    private fun hideCard() {
-        speech?.cancel()
-        isCardOpen = false
-        cardView?.visibility = View.GONE
-        setOrbColor("#22D3EE")
-        scheduleAutoDim()
+    private fun hideConfirmPill() {
+        currentConfirmId = null
+        confirmPill?.visibility = View.GONE
+        if (!JarvisSession.isRunning && speech?.isListening() != true) {
+            setOrbState("J", "#22D3EE")
+            scheduleAutoDim()
+        }
+    }
+
+    private fun pillButton(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        textSize = 11f
+        isAllCaps = false
+        setTextColor(Color.parseColor("#0B101B"))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(Color.parseColor(bgHex))
+        }
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            dp(30)
+        ).apply { leftMargin = dp(6) }
+        layoutParams = lp
+        setPadding(dp(10), 0, dp(10), 0)
+        minimumWidth = 0
+        minWidth = 0
+        setOnClickListener { onClick() }
     }
 
     private fun startListening() {
         wakeOrb()
         JarvisSession.voice.stop()
         FeedbackCue.playListenStart(this)
+        setOrbState("…", "#F59E0B")
         speech?.start()
     }
 
-    private fun syncPendingConfirm() {
-        val pending = JarvisSession.getPendingConfirmation()
-        if (pending != null && !pending.resolved) {
-            currentConfirmId = pending.id
-            tvConfirmInfo?.text = "${pending.request.title}\n${pending.request.summary}\n${pending.request.detail}"
-            layoutConfirm?.visibility = View.VISIBLE
-        } else {
-            currentConfirmId = null
-            layoutConfirm?.visibility = View.GONE
-        }
-    }
-
-    private fun miniButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        textSize = 11f
-        isAllCaps = false
-        setTextColor(Color.parseColor("#0B101B"))
-        setBackgroundColor(Color.parseColor("#22D3EE"))
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            dp(32)
-        ).apply { leftMargin = dp(4) }
-        layoutParams = lp
-        setPadding(dp(8), 0, dp(8), 0)
-        minimumWidth = 0
-        minWidth = 0
-        setOnClickListener { onClick() }
-    }
-
     private fun removeViews() {
-        try { cardView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        try { confirmPill?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { bubbleView?.let { wm.removeView(it) } } catch (_: Exception) {}
-        cardView = null
+        confirmPill = null
         bubbleView = null
     }
 
@@ -509,21 +428,22 @@ class JarvisOverlayService : Service(), AgentListener {
 
     override fun onStatus(status: String, running: Boolean) {
         handler.post {
-            tvCardStatus?.text = status
-            setOrbColor(if (running) "#10B981" else "#22D3EE")
+            when {
+                currentConfirmId != null -> setOrbState("?", "#F59E0B")
+                running -> setOrbState("•", "#10B981")
+                speech?.isListening() == true -> setOrbState("…", "#F59E0B")
+                else -> {
+                    setOrbState("J", "#22D3EE")
+                    scheduleAutoDim()
+                }
+            }
         }
     }
 
     override fun onAddItem(item: TimelineItem) {
         handler.post {
-            when (item) {
-                is TimelineItem.AssistantMessage -> tvCardReply?.text = item.text
-                is TimelineItem.ToolCard -> tvCardStatus?.text = "Tool: ${item.toolName}"
-                is TimelineItem.ConfirmCard -> {
-                    if (!isCardOpen) showCard()
-                    syncPendingConfirm()
-                }
-                else -> {}
+            if (item is TimelineItem.ConfirmCard) {
+                syncConfirmPill()
             }
         }
     }
@@ -531,7 +451,7 @@ class JarvisOverlayService : Service(), AgentListener {
     override fun onUpdateItem(item: TimelineItem) {
         handler.post {
             if (item is TimelineItem.ConfirmCard && item.resolved) {
-                layoutConfirm?.visibility = View.GONE
+                hideConfirmPill()
             }
         }
     }
@@ -585,8 +505,8 @@ class JarvisOverlayService : Service(), AgentListener {
             val inst = activeInstance ?: return
             inst.handler.post {
                 val vis = if (hidden) View.INVISIBLE else View.VISIBLE
-                if (inst.isCardOpen) inst.cardView?.visibility = vis
                 inst.bubbleView?.visibility = vis
+                if (inst.currentConfirmId != null) inst.confirmPill?.visibility = vis
             }
         }
 

@@ -74,7 +74,8 @@ Device & utilities:
         screenContext: String,
         deviceStatus: String,
         memoryNotes: String,
-        appLayoutMemory: String = ""
+        appLayoutMemory: String = "",
+        recentChanges: String = ""
     ): String {
         return """You are Jarvis (x24 v2), a lively, witty, genuinely interactive personal AI companion living on the user's Android phone — not a stiff command box.
 
@@ -90,7 +91,8 @@ PROTOCOL:
 - Set "done": true and "tool_calls": [] once the task is complete or you only need to answer/ask the user.
 - Set "expect_reply": true whenever your reply asks the user a question or invites a follow-up (the mic will automatically re-open after you finish speaking!). Set false when no reply is needed.
 - FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
-- WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! Call wait_for_change {"timeout_seconds": 60} — it wakes instantaneously on Android AccessibilityEvent with 0 tokens spent while waiting and returns only the diff!
+- WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! An always-active background screen watcher records every meaningful UI transition (ignoring clocks and Jarvis itself). Check RECENT_SCREEN_CHANGES first — and call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message (it returns IMMEDIATELY if a change already happened while you were thinking, or sleeps with 0 tokens until one occurs!).
+- TERMUX COMMANDS: input_text and press_enter do NOT work on Termux's terminal_view. Always use run_termux (set "background": false to run visibly inside Termux, or "background": true to capture stdout/stderr/exit_code).
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
 - Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
@@ -107,6 +109,9 @@ ${memoryNotes.ifBlank { "(none yet)" }}
 
 APP_LAYOUT_MEMORY:
 ${appLayoutMemory.ifBlank { "(none learned for current app yet)" }}
+
+RECENT_SCREEN_CHANGES:
+${recentChanges.ifBlank { "(none since last observation)" }}
 
 CURRENT_SCREEN_CONTEXT:
 ${screenContext.ifBlank { "(unavailable)" }}"""

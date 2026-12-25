@@ -16,7 +16,11 @@ import com.jonas.x24.agent.DiagnosticLog
 import com.jonas.x24.agent.ScreenElement
 import com.jonas.x24.agent.ScreenSnapshot
 import java.io.ByteArrayOutputStream
+import java.util.ArrayDeque
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -38,38 +42,135 @@ class x24AccessibilityService : AccessibilityService() {
         var lastPackageName: String = ""
     }
 
+    data class ScreenChangeEvent(
+        val seq: Long,
+        val timestampMs: Long,
+        val appLabel: String,
+        val packageName: String,
+        val diff: String,
+        val isAppSwitch: Boolean
+    )
+
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
     @Volatile
     private var prevSnapshotForDiff: ScreenSnapshot? = null
+    @Volatile
+    private var lastWatcherSnapshot: ScreenSnapshot? = null
+    @Volatile
+    private var lastObservedRevision: Long = 0L
+
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private val watchExecutor = Executors.newSingleThreadScheduledExecutor()
+    private val recentChanges = ArrayDeque<ScreenChangeEvent>()
+    private val changesLock = Any()
+    private val screenRevision = AtomicLong(0L)
+    private var pendingWatchFuture: ScheduledFuture<*>? = null
+
     private val eventCounter = AtomicLong(0L)
     private val changeSignal = Channel<Long>(Channel.CONFLATED)
 
     private val clockRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?$")
 
+    private fun isIgnoredPackage(pkg: String?): Boolean =
+        pkg.isNullOrBlank() || pkg == packageName || pkg == "com.android.systemui" || pkg == "unknown"
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         DiagnosticLog.init(this)
-        DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE)")
+        DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE + continuous watcher ON)")
+        scheduleWatcherScan(300L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
             val pkg = event?.packageName?.toString()
-            if (!pkg.isNullOrBlank()) {
-                if (pkg != packageName && pkg != "com.android.systemui") {
-                    lastPackageName = pkg
-                }
-                // Wake any active wait_for_change watcher immediately (zero polling!)
-                if (pkg != packageName && pkg != "com.android.systemui") {
-                    val seq = eventCounter.incrementAndGet()
-                    changeSignal.trySend(seq)
-                }
+            if (!isIgnoredPackage(pkg)) {
+                lastPackageName = pkg!!
+                val seq = eventCounter.incrementAndGet()
+                changeSignal.trySend(seq)
+                // Always-active debounced background watcher (0 LLM tokens!)
+                scheduleWatcherScan(320L)
             }
         } catch (e: Exception) {
             DiagnosticLog.err("ACCESS", "onAccessibilityEvent ignored", e)
+        }
+    }
+
+    private fun scheduleWatcherScan(delayMs: Long) {
+        try {
+            pendingWatchFuture?.cancel(false)
+            pendingWatchFuture = watchExecutor.schedule({
+                try {
+                    recordWatcherSnapshotIfChanged()
+                } catch (_: Exception) {
+                }
+            }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun recordWatcherSnapshotIfChanged() {
+        val current = captureSnapshotInternal(maxNodes = 120, updateLastSnapshot = false)
+        if (isIgnoredPackage(current.packageName) || current.elements.isEmpty()) return
+
+        val prev = lastWatcherSnapshot
+        if (prev == null) {
+            lastWatcherSnapshot = current
+            return
+        }
+
+        if (current.packageName != prev.packageName) {
+            val summary = "Switched ${prev.appLabel} -> ${current.appLabel} (${current.packageName})"
+            pushChangeEvent(current.appLabel, current.packageName, summary, isAppSwitch = true)
+            lastWatcherSnapshot = current
+            return
+        }
+
+        val prevKeys = elementFingerprints(prev, true)
+        val curKeys = elementFingerprints(current, true)
+        if (curKeys != prevKeys) {
+            val diff = computeCompactDiff(prev, current, true)
+            if (diff.isNotEmpty()) {
+                pushChangeEvent(current.appLabel, current.packageName, diff.take(420), isAppSwitch = false)
+                lastWatcherSnapshot = current
+            }
+        }
+    }
+
+    private fun pushChangeEvent(appLabel: String, pkg: String, diff: String, isAppSwitch: Boolean) {
+        val seq = screenRevision.incrementAndGet()
+        synchronized(changesLock) {
+            recentChanges.addLast(
+                ScreenChangeEvent(
+                    seq = seq,
+                    timestampMs = System.currentTimeMillis(),
+                    appLabel = appLabel,
+                    packageName = pkg,
+                    diff = diff,
+                    isAppSwitch = isAppSwitch
+                )
+            )
+            while (recentChanges.size > 12) recentChanges.removeFirst()
+        }
+        changeSignal.trySend(eventCounter.incrementAndGet())
+    }
+
+    /**
+     * Returns compact buffered screen transitions recorded while the AI was thinking
+     * or between turns (0 polling, 0 tokens wasted while idle).
+     */
+    fun peekRecentChangesForPrompt(maxItems: Int = 3): String {
+        val now = System.currentTimeMillis()
+        val unseen = synchronized(changesLock) {
+            recentChanges.filter { it.seq > lastObservedRevision }.takeLast(maxItems)
+        }
+        if (unseen.isEmpty()) return ""
+        return unseen.joinToString("\n") { ev ->
+            val ago = String.format(Locale.US, "%.1fs", ((now - ev.timestampMs).coerceAtLeast(0L)) / 1000.0)
+            val compact = ev.diff.replace("\n", " | ").take(200)
+            "[$ago ago] ${ev.appLabel}: $compact"
         }
     }
 
@@ -87,22 +188,44 @@ class x24AccessibilityService : AccessibilityService() {
         super.onDestroy()
         DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
+        pendingWatchFuture?.cancel(false)
+        watchExecutor.shutdownNow()
         screenshotExecutor.shutdownNow()
     }
 
     /**
-     * Event-driven watcher that sleeps on AccessibilityEvent notifications (0 LLM tokens!)
-     * until meaningful UI content changes (ignoring ticking MM:SS clocks by default).
-     * Returns a compact diff (+ added / - removed) instead of the entire 4KB screen!
+     * Continuous event-driven watcher (0 LLM tokens while waiting!).
+     * FIRST checks if the always-active watcher already captured a change since the agent
+     * last observed the screen (fixes missing moves that happened while thinking!).
      */
     suspend fun waitForMeaningfulChange(
         timeoutSeconds: Int = 30,
         ignoreClocks: Boolean = true,
         watchText: String = ""
     ): Pair<Boolean, String> {
-        val baseline = captureSnapshot(maxNodes = 140)
-        val baseKeys = elementFingerprints(baseline, ignoreClocks)
         val targetText = watchText.trim()
+
+        // 1. Instant catch-up: if something ALREADY changed since the agent last observed, return immediately!
+        if (targetText.isEmpty() && screenRevision.get() > lastObservedRevision) {
+            val buffered = synchronized(changesLock) {
+                recentChanges.filter { it.seq > lastObservedRevision }.takeLast(3)
+            }
+            if (buffered.isNotEmpty()) {
+                lastObservedRevision = screenRevision.get()
+                val now = System.currentTimeMillis()
+                val body = buffered.joinToString("\n") { ev ->
+                    val ago = String.format(Locale.US, "%.1fs", ((now - ev.timestampMs).coerceAtLeast(0L)) / 1000.0)
+                    "[Already changed $ago ago in ${ev.appLabel}]\n${ev.diff}"
+                }
+                return true to body
+            }
+        }
+
+        val baseline = captureSnapshotInternal(maxNodes = 140, updateLastSnapshot = true)
+        val baseKeys = elementFingerprints(baseline, ignoreClocks)
+        val baselineRev = screenRevision.get()
+        lastObservedRevision = baselineRev
+        lastWatcherSnapshot = baseline
         val deadline = System.currentTimeMillis() + (timeoutSeconds.coerceIn(2, 120) * 1000L)
         val startMs = System.currentTimeMillis()
 
@@ -115,12 +238,17 @@ class x24AccessibilityService : AccessibilityService() {
             withTimeoutOrNull(minOf(remain, 1200L)) {
                 changeSignal.receive()
             }
-            // Small debounce so animations settle cleanly
-            kotlinx.coroutines.delay(180L)
+            // Debounce so fast paired animations (e.g. piece move + move history scroll) merge into 1 diff
+            kotlinx.coroutines.delay(260L)
 
-            val current = captureSnapshot(maxNodes = 140)
-            if (current.packageName != baseline.packageName && current.packageName != "unknown") {
-                val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+            val current = captureSnapshotInternal(maxNodes = 140, updateLastSnapshot = true)
+            // Never trigger on Jarvis's own bubble/window or SystemUI
+            if (isIgnoredPackage(current.packageName)) continue
+
+            if (!isIgnoredPackage(baseline.packageName) && current.packageName != baseline.packageName) {
+                lastObservedRevision = screenRevision.get()
+                lastWatcherSnapshot = current
+                val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
                 return true to "App changed after ${secs}s -> ${current.appLabel} (${current.packageName}):\n${current.toPromptSummary(60)}"
             }
 
@@ -129,7 +257,9 @@ class x24AccessibilityService : AccessibilityService() {
                     it.label.contains(targetText, ignoreCase = true)
                 }
                 if (matched != null) {
-                    val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                    lastObservedRevision = screenRevision.get()
+                    lastWatcherSnapshot = current
+                    val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
                     return true to "Matched \"$targetText\" after ${secs}s:\n${matched.toCompactLine()}"
                 }
                 continue
@@ -139,7 +269,9 @@ class x24AccessibilityService : AccessibilityService() {
             if (curKeys != baseKeys) {
                 val diff = computeCompactDiff(baseline, current, ignoreClocks)
                 if (diff.isNotEmpty()) {
-                    val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                    lastObservedRevision = screenRevision.get()
+                    lastWatcherSnapshot = current
+                    val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
                     return true to "Screen changed after ${secs}s in ${current.appLabel} (${current.packageName}):\n$diff"
                 }
             }
@@ -154,8 +286,12 @@ class x24AccessibilityService : AccessibilityService() {
      */
     fun captureSnapshotOrDiff(maxNodes: Int = 140, forceFull: Boolean = false): String {
         val prev = prevSnapshotForDiff
-        val cur = captureSnapshot(maxNodes)
+        val cur = captureSnapshotInternal(maxNodes, updateLastSnapshot = true)
         prevSnapshotForDiff = cur
+        if (!isIgnoredPackage(cur.packageName)) {
+            lastWatcherSnapshot = cur
+            lastObservedRevision = screenRevision.get()
+        }
         if (!forceFull && prev != null && prev.packageName == cur.packageName && cur.elements.isNotEmpty()) {
             val prevKeys = elementFingerprints(prev, true)
             val curKeys = elementFingerprints(cur, true)
@@ -225,17 +361,22 @@ class x24AccessibilityService : AccessibilityService() {
                 for (w in sorted) {
                     val r = try { w.root } catch (_: Exception) { null } ?: continue
                     val pkg = r.packageName?.toString().orEmpty()
-                    if (pkg.isNotBlank() && pkg != packageName && pkg != "com.android.systemui") {
+                    if (!isIgnoredPackage(pkg)) {
                         return r
                     }
                 }
             }
         } catch (_: Exception) {
         }
-        return try { rootInActiveWindow } catch (_: Exception) { null }
+        val active = try { rootInActiveWindow } catch (_: Exception) { null }
+        val activePkg = active?.packageName?.toString()
+        return if (!isIgnoredPackage(activePkg)) active else null
     }
 
-    fun captureSnapshot(maxNodes: Int = 140): ScreenSnapshot {
+    fun captureSnapshot(maxNodes: Int = 140): ScreenSnapshot =
+        captureSnapshotInternal(maxNodes = maxNodes, updateLastSnapshot = true)
+
+    private fun captureSnapshotInternal(maxNodes: Int, updateLastSnapshot: Boolean): ScreenSnapshot {
         val metrics = resources.displayMetrics
         val root = getTargetRoot()
         val pkg = root?.packageName?.toString() ?: lastPackageName.ifBlank { "unknown" }
@@ -249,7 +390,7 @@ class x24AccessibilityService : AccessibilityService() {
                 height = metrics.heightPixels,
                 elements = emptyList()
             )
-            lastSnapshot = empty
+            if (updateLastSnapshot) lastSnapshot = empty
             return empty
         }
 
@@ -268,7 +409,7 @@ class x24AccessibilityService : AccessibilityService() {
             height = metrics.heightPixels,
             elements = elements
         )
-        lastSnapshot = snapshot
+        if (updateLastSnapshot) lastSnapshot = snapshot
         return snapshot
     }
 

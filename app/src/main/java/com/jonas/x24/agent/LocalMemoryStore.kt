@@ -12,6 +12,13 @@ class LocalMemoryStore(context: Context) {
     fun loadConfig(): AgentConfig {
         val provider = AiProvider.fromId(prefs.getString(KEY_PROVIDER, AiProvider.GEMINI.id))
         val defaultModel = defaultModelFor(provider)
+        // One-time v2.6 migration: switch existing users to instant Phone Voice (ANDROID_TTS)
+        if (!prefs.getBoolean(KEY_MIGRATED_ANDROID_TTS_V26, false)) {
+            prefs.edit()
+                .putString(KEY_TTS_ENGINE, TtsEngine.ANDROID_TTS.id)
+                .putBoolean(KEY_MIGRATED_ANDROID_TTS_V26, true)
+                .apply()
+        }
         return AgentConfig(
             provider = provider,
             workerUrl = prefs.getString(KEY_WORKER_URL, "") ?: "",
@@ -24,7 +31,7 @@ class LocalMemoryStore(context: Context) {
             autoReadScreen = prefs.getBoolean(KEY_AUTO_READ_SCREEN, true),
             proactiveEnabled = prefs.getBoolean(KEY_PROACTIVE_ENABLED, true),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, false),
-            ttsEngine = TtsEngine.fromId(prefs.getString(KEY_TTS_ENGINE, TtsEngine.HYBRID.id)),
+            ttsEngine = TtsEngine.fromId(prefs.getString(KEY_TTS_ENGINE, TtsEngine.ANDROID_TTS.id)),
             ttsVoice = prefs.getString(KEY_TTS_VOICE, DEFAULT_GEMINI_VOICE)?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_VOICE,
             ttsModel = prefs.getString(KEY_TTS_MODEL, DEFAULT_TTS_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_TTS_MODEL,
             androidVoiceName = prefs.getString(KEY_ANDROID_VOICE, "") ?: "",
@@ -146,6 +153,7 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
+        private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"
 
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
         const val DEFAULT_AZURE_MODEL = "gpt-4o-mini"

@@ -16,6 +16,9 @@ import com.jonas.x24.R
 /**
  * Transparent foreground service displayed whenever a user-initiated
  * Jarvis agent task is actively executing, with a one-tap Stop button.
+ *
+ * Calls startForeground() immediately inside onCreate() so rapid cancel/restart
+ * sequences can never trigger ForegroundServiceDidNotStartInTimeException.
  */
 class AgentForegroundService : Service() {
 
@@ -24,26 +27,34 @@ class AgentForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification("Jarvis task active..."))
+            isServiceForeground = true
+        } catch (_: Exception) {
+            isServiceForeground = false
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP_TASK -> {
-                onStopRequested?.invoke()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_UPDATE_STATUS -> {
-                val status = intent.getStringExtra(EXTRA_STATUS) ?: "Working on your request..."
-                startForeground(NOTIFICATION_ID, buildNotification(status))
-            }
-            else -> {
-                val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Jarvis task active..."
-                startForeground(NOTIFICATION_ID, buildNotification(status))
-            }
+        if (intent?.action == ACTION_STOP_TASK) {
+            onStopRequested?.invoke()
+            isServiceForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Working on your request..."
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(status))
+            isServiceForeground = true
+        } catch (_: Exception) {
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        isServiceForeground = false
+        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -101,8 +112,39 @@ class AgentForegroundService : Service() {
         @Volatile
         var onStopRequested: (() -> Unit)? = null
 
+        @Volatile
+        private var isServiceForeground: Boolean = false
+
         fun startOrUpdate(context: Context, status: String) {
             try {
+                // If already running foreground, update notification directly without racing startForegroundService()
+                if (isServiceForeground) {
+                    val nm = context.getSystemService(NotificationManager::class.java)
+                    val openPending = PendingIntent.getActivity(
+                        context, 0,
+                        Intent(context, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val stopPending = PendingIntent.getService(
+                        context, 1,
+                        Intent(context, AgentForegroundService::class.java).apply { action = ACTION_STOP_TASK },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_cloud)
+                        .setContentTitle("Jarvis Active")
+                        .setContentText(status)
+                        .setOngoing(true)
+                        .setOnlyAlertOnce(true)
+                        .setContentIntent(openPending)
+                        .addAction(R.drawable.ic_close, "Stop", stopPending)
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .build()
+                    nm?.notify(NOTIFICATION_ID, notif)
+                    return
+                }
                 val intent = Intent(context, AgentForegroundService::class.java).apply {
                     action = ACTION_UPDATE_STATUS
                     putExtra(EXTRA_STATUS, status)
@@ -119,6 +161,7 @@ class AgentForegroundService : Service() {
 
         fun stop(context: Context) {
             try {
+                isServiceForeground = false
                 context.stopService(Intent(context, AgentForegroundService::class.java))
             } catch (_: Exception) {
             }
