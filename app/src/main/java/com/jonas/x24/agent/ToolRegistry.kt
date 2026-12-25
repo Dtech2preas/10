@@ -122,10 +122,14 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
                     val text = call.getString("text")
-                    val elId = call.getInt("id", -1).takeIf { it > 0 }
-                    val (ok, msg) = access.inputText(text, elId)
-                    if (ok) delay(350)
-                    ToolResult(call.id, call.name, ok, msg)
+                    if (text.isEmpty()) {
+                        ToolResult(call.id, call.name, false, "Missing 'text' arg for input_text.")
+                    } else {
+                        val elId = call.getInt("id", -1).takeIf { it > 0 }
+                        val (ok, msg) = access.inputText(text, elId)
+                        if (ok) delay(350)
+                        ToolResult(call.id, call.name, ok, msg)
+                    }
                 }
             }
 
@@ -407,36 +411,40 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
                     val action = call.getString("action")
-                    val appOrPkg = call.getString("app")
-                        .ifBlank { call.getString("package") }
-                        .ifBlank { access.getCurrentPackageName() }
-                    val found = appMemory.findControl(appOrPkg, action)
-                    if (found == null) {
-                        ToolResult(call.id, call.name, false, "No learned control '$action' for '$appOrPkg'. Call read_screen and save it with remember_app_control.")
+                    if (action.isBlank()) {
+                        ToolResult(call.id, call.name, false, "Missing 'action' arg (e.g. {\"action\":\"search_tab\",\"app\":\"com.dtech.ourmusic\"}).")
                     } else {
-                        val (layout, ctrl) = found
-                        val sigBefore = access.getScreenSignature()
-                        val methodUsed = when {
-                            ctrl.viewId.isNotBlank() && access.tapByViewId(ctrl.viewId) -> "viewId (${ctrl.viewId})"
-                            ctrl.label.isNotBlank() && access.clickNodeByText(ctrl.label) -> "label (\"${ctrl.label}\")"
-                            ctrl.normX in 0f..1f && ctrl.normY in 0f..1f && access.tapNormalized(ctrl.normX, ctrl.normY) ->
-                                String.format(java.util.Locale.US, "pos (%.2f,%.2f)", ctrl.normX, ctrl.normY)
-                            else -> null
-                        }
-                        if (methodUsed != null) {
-                            delay(650)
-                            val sigAfter = access.getScreenSignature()
-                            val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
-                            appMemory.recordResult(layout.packageName, ctrl.action, changed)
-                            val note = if (changed) {
-                                "Fast-tapped '${ctrl.action}' in ${layout.appLabel} via $methodUsed (screen updated)."
-                            } else {
-                                "Fast-tapped '${ctrl.action}' via $methodUsed, but screen did not visibly change — call read_screen to verify."
-                            }
-                            ToolResult(call.id, call.name, changed, note)
+                        val appOrPkg = call.getString("app")
+                            .ifBlank { call.getString("package") }
+                            .ifBlank { access.getCurrentPackageName() }
+                        val found = appMemory.findControl(appOrPkg, action)
+                        if (found == null) {
+                            ToolResult(call.id, call.name, false, "No learned control '$action' for '$appOrPkg'. Call read_screen and save it with remember_app_control.")
                         } else {
-                            appMemory.recordResult(layout.packageName, ctrl.action, false)
-                            ToolResult(call.id, call.name, false, "Learned control '${ctrl.action}' did not match current screen. Call read_screen to refresh it.")
+                            val (layout, ctrl) = found
+                            val sigBefore = access.getScreenSignature()
+                            val methodUsed = when {
+                                ctrl.viewId.isNotBlank() && access.tapByViewId(ctrl.viewId) -> "viewId (${ctrl.viewId})"
+                                ctrl.label.isNotBlank() && access.clickNodeByText(ctrl.label) -> "label (\"${ctrl.label}\")"
+                                ctrl.normX in 0f..1f && ctrl.normY in 0f..1f && access.tapNormalized(ctrl.normX, ctrl.normY) ->
+                                    String.format(java.util.Locale.US, "pos (%.2f,%.2f)", ctrl.normX, ctrl.normY)
+                                else -> null
+                            }
+                            if (methodUsed != null) {
+                                delay(650)
+                                val sigAfter = access.getScreenSignature()
+                                val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
+                                appMemory.recordResult(layout.packageName, ctrl.action, changed)
+                                val note = if (changed) {
+                                    "Fast-tapped '${ctrl.action}' in ${layout.appLabel} via $methodUsed (screen updated)."
+                                } else {
+                                    "Fast-tapped '${ctrl.action}' via $methodUsed, but screen did not visibly change — call read_screen to verify."
+                                }
+                                ToolResult(call.id, call.name, changed, note)
+                            } else {
+                                appMemory.recordResult(layout.packageName, ctrl.action, false)
+                                ToolResult(call.id, call.name, false, "Learned control '${ctrl.action}' did not match current screen. Call read_screen to refresh it.")
+                            }
                         }
                     }
                 }

@@ -136,10 +136,12 @@ class TermuxBridge(private val context: Context) {
                 "Command started in Termux background; timed out waiting for output after ${timeoutMs / 1000}s. (Check allow-external-apps = true in ~/.termux/termux.properties if callbacks never arrive.)"
             )
         } else {
+            // Termux sets err = -1 when no runner error occurred and command ran normally
+            val ok = result.exitCode == 0 && result.errorCode <= 0
             ToolResult(
                 toolCallId,
                 "run_termux",
-                result.exitCode == 0 && result.errorCode == 0,
+                ok,
                 result.formatForAgent()
             )
         }

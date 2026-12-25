@@ -148,7 +148,7 @@
                     android:id="@+id/chipModelLite"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="gemini-2.5-flash-lite"
+                    android:text="gemini-3.5-flash-lite"
                     android:textSize="11sp" />
 
                 <com.google.android.material.chip.Chip

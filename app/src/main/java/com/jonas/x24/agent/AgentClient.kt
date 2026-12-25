@@ -131,7 +131,7 @@ class AgentClient(private val context: Context? = null) {
             add("generationConfig", JsonObject().apply {
                 addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
-                addProperty("maxOutputTokens", 4096)
+                addProperty("maxOutputTokens", 8192)
             })
         }
 
@@ -202,7 +202,17 @@ class AgentClient(private val context: Context? = null) {
             }
             if (text.isBlank()) {
                 val reason = cand.get("finishReason")?.asString ?: "empty"
-                return AgentApiResponse("Gemini returned empty text ($reason).", emptyList(), true, rawBody)
+                val hint = when (reason) {
+                    "MAX_TOKENS" -> "Hit output/thinking token limit — try a faster non-thinking model like gemini-3.5-flash-lite or turn off screenshot."
+                    "MALFORMED_FUNCTION_CALL" -> "Model emitted a malformed function call — rephrase briefly or try gemini-4-helium."
+                    else -> ""
+                }
+                return AgentApiResponse(
+                    reply = "Gemini returned empty text ($reason).${if (hint.isNotEmpty()) " $hint" else ""}",
+                    toolCalls = emptyList(),
+                    done = true,
+                    rawError = rawBody
+                )
             }
             val parsed = AgentPrompt.extractStructuredJson(text)
             if (nativeCalls.isNotEmpty() && parsed.toolCalls.isEmpty()) {

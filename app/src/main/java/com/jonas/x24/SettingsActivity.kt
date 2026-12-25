@@ -303,7 +303,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         findViewById<Chip>(R.id.chipModelFlash).setOnClickListener { etModel.setText("gemini-2.5-flash") }
-        findViewById<Chip>(R.id.chipModelLite).setOnClickListener { etModel.setText("gemini-2.5-flash-lite") }
+        findViewById<Chip>(R.id.chipModelLite).setOnClickListener { etModel.setText("gemini-3.5-flash-lite") }
         findViewById<Chip>(R.id.chipModelPro).setOnClickListener { etModel.setText("gemini-2.5-pro") }
 
         val agentClient = AgentClient()

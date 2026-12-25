@@ -15,7 +15,7 @@ data class TermuxCommandOutput(
 ) {
     fun formatForAgent(): String {
         val sb = StringBuilder()
-        if (errorCode != 0 || errorMessage.isNotBlank()) {
+        if (errorCode > 0 || errorMessage.isNotBlank()) {
             sb.append("Termux error ($errorCode): $errorMessage\n")
         }
         sb.append("exit_code: $exitCode\n")

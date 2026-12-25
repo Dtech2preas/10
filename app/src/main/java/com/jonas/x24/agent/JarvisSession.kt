@@ -133,6 +133,10 @@ object JarvisSession : AgentListener {
 
         lastInteractionAt = System.currentTimeMillis()
         voice.stop()
+        // Prevent two turns from fighting over the screen at the same time
+        if (isRunning) {
+            orchestrator.cancelActiveRun()
+        }
         scope.launch {
             orchestrator.runTurn(
                 clean,
