@@ -336,6 +336,47 @@ class AgentClient {
         }
     }
 
+    /**
+     * Queries the Google AI Studio `v1beta/models` endpoint so the user can pick
+     * any model their own API key has access to (including preview/new models).
+     * Returns a pair of (models, errorMessage). Each entry is Pair(modelId, displayName).
+     */
+    suspend fun fetchGeminiModels(apiKey: String): Pair<List<Pair<String, String>>, String?> =
+        withContext(Dispatchers.IO) {
+            val key = apiKey.trim()
+            if (key.isEmpty()) return@withContext emptyList<Pair<String, String>>() to "Enter your API key first."
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")
+                .header("x-goog-api-key", key)
+                .get()
+                .build()
+            try {
+                client.newCall(request).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val err = extractApiError(body) ?: "HTTP ${resp.code}"
+                        return@withContext emptyList<Pair<String, String>>() to err
+                    }
+                    val root = JsonParser.parseString(body).asJsonObject
+                    val arr = root.getAsJsonArray("models") ?: return@withContext emptyList<Pair<String, String>>() to "No models returned."
+                    val out = mutableListOf<Pair<String, String>>()
+                    for (el in arr) {
+                        val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val methods = obj.getAsJsonArray("supportedGenerationMethods")
+                        val canGenerate = methods?.any { it.asString == "generateContent" } == true
+                        if (!canGenerate) continue
+                        val id = obj.get("name")?.asString?.removePrefix("models/")?.trim().orEmpty()
+                        if (id.isEmpty()) continue
+                        val display = obj.get("displayName")?.asString?.trim().orEmpty().ifEmpty { id }
+                        out.add(id to display)
+                    }
+                    out.sortedBy { it.first } to null
+                }
+            } catch (e: Exception) {
+                emptyList<Pair<String, String>>() to (e.message ?: "Network error")
+            }
+        }
+
     private fun extractApiError(body: String): String? {
         return try {
             val root = JsonParser.parseString(body).asJsonObject

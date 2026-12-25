@@ -7,15 +7,19 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import com.jonas.x24.agent.AgentClient
 import com.jonas.x24.agent.AgentConfig
 import com.jonas.x24.agent.AiProvider
 import com.jonas.x24.agent.LocalMemoryStore
+import kotlinx.coroutines.launch
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -46,6 +50,7 @@ class SettingsActivity : AppCompatActivity() {
         val etWorkerUrl = findViewById<TextInputEditText>(R.id.etWorkerUrl)
         val etApiKey = findViewById<TextInputEditText>(R.id.etApiKey)
         val etModel = findViewById<TextInputEditText>(R.id.etModel)
+        val btnFetchModels = findViewById<Button>(R.id.btnFetchModels)
         val etVisionModel = findViewById<TextInputEditText>(R.id.etVisionModel)
         val etMaxSteps = findViewById<TextInputEditText>(R.id.etMaxSteps)
         val swConfirm = findViewById<MaterialSwitch>(R.id.swConfirmSensitive)
@@ -73,14 +78,16 @@ class SettingsActivity : AppCompatActivity() {
                 AiProvider.GEMINI -> {
                     tilEndpoint.visibility = View.GONE
                     tilVisionModel.visibility = View.GONE
+                    btnFetchModels.visibility = View.VISIBLE
                     hsvGeminiPresets.visibility = View.VISIBLE
                     tilApiKey.hint = "Google AI Studio API Key (AIza...)"
                     tilModel.hint = "Gemini Model ID (supports vision natively)"
-                    tvProviderHint.text = "Direct Gemini API — no worker.js needed. gemini-2.5-flash keeps costs tiny and supports screenshots natively."
+                    tvProviderHint.text = "Direct Gemini API — tap Fetch to load every model available on your API key."
                 }
                 AiProvider.AZURE -> {
                     tilEndpoint.visibility = View.VISIBLE
                     tilVisionModel.visibility = View.GONE
+                    btnFetchModels.visibility = View.GONE
                     hsvGeminiPresets.visibility = View.GONE
                     tilEndpoint.hint = "Azure Endpoint URL (resource or full chat/completions)"
                     tilApiKey.hint = "Azure API Key"
@@ -90,6 +97,7 @@ class SettingsActivity : AppCompatActivity() {
                 AiProvider.WORKER -> {
                     tilEndpoint.visibility = View.VISIBLE
                     tilVisionModel.visibility = View.VISIBLE
+                    btnFetchModels.visibility = View.GONE
                     hsvGeminiPresets.visibility = View.GONE
                     tilEndpoint.hint = "Cloudflare Worker URL (https://...)"
                     tilApiKey.hint = "Worker API Token (optional)"
@@ -123,6 +131,36 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Chip>(R.id.chipModelFlash).setOnClickListener { etModel.setText("gemini-2.5-flash") }
         findViewById<Chip>(R.id.chipModelLite).setOnClickListener { etModel.setText("gemini-2.5-flash-lite") }
         findViewById<Chip>(R.id.chipModelPro).setOnClickListener { etModel.setText("gemini-2.5-pro") }
+
+        val agentClient = AgentClient()
+        btnFetchModels.setOnClickListener {
+            val key = etApiKey.text?.toString().orEmpty().trim()
+            if (key.isEmpty()) {
+                Toast.makeText(this, "Paste your Google AI Studio API key first.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            btnFetchModels.isEnabled = false
+            btnFetchModels.text = "..."
+            lifecycleScope.launch {
+                val (models, err) = agentClient.fetchGeminiModels(key)
+                btnFetchModels.isEnabled = true
+                btnFetchModels.text = "Fetch"
+                if (err != null || models.isEmpty()) {
+                    Toast.makeText(this@SettingsActivity, "Could not fetch models: ${err ?: "none found"}", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val labels = models.map { (id, display) ->
+                    if (display.equals(id, ignoreCase = true)) id else "$display\n($id)"
+                }.toTypedArray()
+                AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Available Models (${models.size})")
+                    .setItems(labels) { _, idx ->
+                        etModel.setText(models[idx].first)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
 
         btnSave.setOnClickListener {
             val updated = AgentConfig(
