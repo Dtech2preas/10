@@ -45,6 +45,7 @@ class AgentOrchestrator(
     }
 
     fun cancelActiveRun() {
+        client.cancelInFlight()
         activeJob?.cancel()
         AgentForegroundService.stop(context)
         listener.onStatus("Stopped", false)
@@ -77,7 +78,7 @@ class AgentOrchestrator(
             pendingScreenshot = x24AccessibilityService.instance?.takeScreenshotBase64()
         }
 
-        val maxSteps = config.maxSteps.coerceIn(1, 20)
+        val maxSteps = config.maxSteps.coerceIn(1, 40)
         var lastSnapshot: ScreenSnapshot? = null
 
         try {
@@ -89,16 +90,12 @@ class AgentOrchestrator(
                 AgentForegroundService.startOrUpdate(context, statusMsg)
 
                 val access = x24AccessibilityService.instance
-                lastSnapshot = if (config.autoReadScreen && access != null) {
-                    access.captureSnapshot()
-                } else {
-                    access?.getLastSnapshot()
-                }
                 val screenSummary = when {
-                    lastSnapshot != null -> lastSnapshot.toPromptSummary(maxElements = 85)
                     access == null -> "(Accessibility Service is disabled — screen layout unavailable.)"
+                    config.autoReadScreen -> access.captureSnapshotOrDiff(maxNodes = 85, forceFull = (step == 1))
                     else -> "(Screen auto-read is turned off.)"
                 }
+                lastSnapshot = access?.getLastSnapshot()
 
                 val thinkingMsg = "Step $step/$maxSteps — Thinking..."
                 listener.onStatus(thinkingMsg, true)

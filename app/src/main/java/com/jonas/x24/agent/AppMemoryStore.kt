@@ -118,13 +118,20 @@ class AppMemoryStore(context: Context) {
         return updated
     }
 
+    private val dynamicLabelRegex = Regex(
+        "(,\\s*empty$|\\bon\\s+[a-h][1-8]$|^\\d{1,2}:\\d{2}(?::\\d{2})?$|^\\d+$)",
+        RegexOption.IGNORE_CASE
+    )
+
     @Synchronized
     fun autoLearnFromElement(snapshot: ScreenSnapshot, el: ScreenElement) {
         if (snapshot.packageName.isBlank() || snapshot.packageName == "unknown") return
-        // Skip system/launcher noise and passwords
+        // Skip system/launcher noise, passwords, and dynamic board/list cells (e.g. Chess squares, clocks)
         if (el.isPassword || snapshot.packageName == "com.android.systemui") return
         if (el.viewId.isNullOrBlank() && el.label.isBlank()) return
         if (snapshot.width <= 0 || snapshot.height <= 0) return
+        if (dynamicLabelRegex.containsMatchIn(el.label.trim())) return
+        if (el.label.equals("View", ignoreCase = true) && el.viewId.isNullOrBlank()) return
 
         val rawName = when {
             el.label.isNotBlank() && el.label.length <= 28 -> el.label
@@ -202,9 +209,11 @@ class AppMemoryStore(context: Context) {
         val layout = all[packageName] ?: return ""
         if (layout.controls.isEmpty()) return ""
         val lines = layout.controls.values
+            .filterNot { dynamicLabelRegex.containsMatchIn(it.label.trim()) }
             .sortedWith(compareByDescending<LearnedControl> { it.hits }.thenByDescending { it.lastUsed })
-            .take(16)
+            .take(10)
             .joinToString("\n") { it.toCompactLine() }
+        if (lines.isBlank()) return ""
         return "Learned controls for ${layout.appLabel} (${layout.packageName}):\n$lines"
     }
 

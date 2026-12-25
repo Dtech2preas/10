@@ -29,6 +29,18 @@ class AgentClient(private val context: Context? = null) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
+
+    fun cancelInFlight() {
+        try {
+            activeCall?.cancel()
+        } catch (_: Exception) {
+        } finally {
+            activeCall = null
+        }
+    }
+
     suspend fun step(
         config: AgentConfig,
         history: JsonArray,
@@ -142,21 +154,31 @@ class AgentClient(private val context: Context? = null) {
             .build()
 
         return try {
-            client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val errMsg = extractApiError(body) ?: body.take(220)
-                    return AgentApiResponse(
-                        reply = "Gemini API HTTP ${resp.code}: $errMsg",
-                        toolCalls = emptyList(),
-                        done = true,
-                        rawError = body
-                    )
+            val call = client.newCall(request)
+            activeCall = call
+            try {
+                call.execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errMsg = extractApiError(body) ?: body.take(220)
+                        return AgentApiResponse(
+                            reply = "Gemini API HTTP ${resp.code}: $errMsg",
+                            toolCalls = emptyList(),
+                            done = true,
+                            rawError = body
+                        )
+                    }
+                    parseGeminiResponse(body, model)
                 }
-                parseGeminiResponse(body, model)
+            } finally {
+                if (activeCall === call) activeCall = null
             }
         } catch (e: Exception) {
-            AgentApiResponse("Could not reach Gemini API: ${e.message}", emptyList(), true, e.message)
+            if (e is java.io.IOException && e.message?.contains("Canceled", true) == true) {
+                AgentApiResponse("", emptyList(), true, "Cancelled")
+            } else {
+                AgentApiResponse("Could not reach Gemini API: ${e.message}", emptyList(), true, e.message)
+            }
         }
     }
 

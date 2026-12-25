@@ -17,7 +17,10 @@ import com.jonas.x24.agent.ScreenElement
 import com.jonas.x24.agent.ScreenSnapshot
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -37,7 +40,13 @@ class x24AccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
+    @Volatile
+    private var prevSnapshotForDiff: ScreenSnapshot? = null
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
+    private val eventCounter = AtomicLong(0L)
+    private val changeSignal = Channel<Long>(Channel.CONFLATED)
+
+    private val clockRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?$")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -50,7 +59,14 @@ class x24AccessibilityService : AccessibilityService() {
         try {
             val pkg = event?.packageName?.toString()
             if (!pkg.isNullOrBlank()) {
-                lastPackageName = pkg
+                if (pkg != packageName && pkg != "com.android.systemui") {
+                    lastPackageName = pkg
+                }
+                // Wake any active wait_for_change watcher immediately (zero polling!)
+                if (pkg != packageName && pkg != "com.android.systemui") {
+                    val seq = eventCounter.incrementAndGet()
+                    changeSignal.trySend(seq)
+                }
             }
         } catch (e: Exception) {
             DiagnosticLog.err("ACCESS", "onAccessibilityEvent ignored", e)
@@ -72,6 +88,125 @@ class x24AccessibilityService : AccessibilityService() {
         DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
         screenshotExecutor.shutdownNow()
+    }
+
+    /**
+     * Event-driven watcher that sleeps on AccessibilityEvent notifications (0 LLM tokens!)
+     * until meaningful UI content changes (ignoring ticking MM:SS clocks by default).
+     * Returns a compact diff (+ added / - removed) instead of the entire 4KB screen!
+     */
+    suspend fun waitForMeaningfulChange(
+        timeoutSeconds: Int = 30,
+        ignoreClocks: Boolean = true,
+        watchText: String = ""
+    ): Pair<Boolean, String> {
+        val baseline = captureSnapshot(maxNodes = 140)
+        val baseKeys = elementFingerprints(baseline, ignoreClocks)
+        val targetText = watchText.trim()
+        val deadline = System.currentTimeMillis() + (timeoutSeconds.coerceIn(2, 120) * 1000L)
+        val startMs = System.currentTimeMillis()
+
+        // Drain any stale event before waiting
+        while (changeSignal.tryReceive().isSuccess) {}
+
+        while (System.currentTimeMillis() < deadline) {
+            val remain = (deadline - System.currentTimeMillis()).coerceAtLeast(100L)
+            // Wake instantly on AccessibilityEvent, with 1.2s fallback check in case an app updates silently
+            withTimeoutOrNull(minOf(remain, 1200L)) {
+                changeSignal.receive()
+            }
+            // Small debounce so animations settle cleanly
+            kotlinx.coroutines.delay(180L)
+
+            val current = captureSnapshot(maxNodes = 140)
+            if (current.packageName != baseline.packageName && current.packageName != "unknown") {
+                val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                return true to "App changed after ${secs}s -> ${current.appLabel} (${current.packageName}):\n${current.toPromptSummary(60)}"
+            }
+
+            if (targetText.isNotEmpty()) {
+                val matched = current.elements.firstOrNull {
+                    it.label.contains(targetText, ignoreCase = true)
+                }
+                if (matched != null) {
+                    val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                    return true to "Matched \"$targetText\" after ${secs}s:\n${matched.toCompactLine()}"
+                }
+                continue
+            }
+
+            val curKeys = elementFingerprints(current, ignoreClocks)
+            if (curKeys != baseKeys) {
+                val diff = computeCompactDiff(baseline, current, ignoreClocks)
+                if (diff.isNotEmpty()) {
+                    val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
+                    return true to "Screen changed after ${secs}s in ${current.appLabel} (${current.packageName}):\n$diff"
+                }
+            }
+        }
+
+        return false to "No meaningful change after ${timeoutSeconds}s in ${baseline.appLabel} (clocks ignored=$ignoreClocks)."
+    }
+
+    /**
+     * Returns either a compact diff vs the previous snapshot of the same app
+     * (saves ~80-90% tokens during repeated reads!) or the full snapshot when forced/changed.
+     */
+    fun captureSnapshotOrDiff(maxNodes: Int = 140, forceFull: Boolean = false): String {
+        val prev = prevSnapshotForDiff
+        val cur = captureSnapshot(maxNodes)
+        prevSnapshotForDiff = cur
+        if (!forceFull && prev != null && prev.packageName == cur.packageName && cur.elements.isNotEmpty()) {
+            val prevKeys = elementFingerprints(prev, true)
+            val curKeys = elementFingerprints(cur, true)
+            if (prevKeys == curKeys) {
+                return "App: ${cur.appLabel} (${cur.packageName}) — NO MEANINGFUL CHANGE since last read (${cur.elements.size} elements)."
+            }
+            val diff = computeCompactDiff(prev, cur, true)
+            val addedCount = diff.lines().count { it.startsWith("+ ") || it.startsWith("- ") }
+            if (diff.isNotEmpty() && addedCount <= 28 && diff.length < 1800) {
+                return "App: ${cur.appLabel} (${cur.packageName}) — DIFF (${cur.elements.size} total elements):\n$diff"
+            }
+        }
+        return cur.toPromptSummary(maxNodes)
+    }
+
+    private fun elementFingerprints(snap: ScreenSnapshot, ignoreClocks: Boolean): Set<String> {
+        val out = LinkedHashSet<String>(snap.elements.size)
+        for (el in snap.elements) {
+            val lbl = el.label.trim()
+            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            out.add("${el.role}|$lbl|${el.left},${el.top},${el.right},${el.bottom}")
+        }
+        return out
+    }
+
+    private fun computeCompactDiff(
+        oldSnap: ScreenSnapshot,
+        newSnap: ScreenSnapshot,
+        ignoreClocks: Boolean
+    ): String {
+        val oldMap = LinkedHashMap<String, ScreenElement>()
+        for (el in oldSnap.elements) {
+            val lbl = el.label.trim()
+            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            oldMap["${el.role}|$lbl|${el.left},${el.top}"] = el
+        }
+        val newMap = LinkedHashMap<String, ScreenElement>()
+        for (el in newSnap.elements) {
+            val lbl = el.label.trim()
+            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            newMap["${el.role}|$lbl|${el.left},${el.top}"] = el
+        }
+        val added = newMap.entries.filter { it.key !in oldMap }.map { "+ ${it.value.toCompactLine()}" }
+        val removed = oldMap.entries.filter { it.key !in newMap }.map { "- ${it.value.toCompactLine()}" }
+        if (added.isEmpty() && removed.isEmpty()) return ""
+        val sb = StringBuilder()
+        added.take(24).forEach { sb.append(it).append('\n') }
+        if (added.size > 24) sb.append("... (+${added.size - 24} more added)\n")
+        removed.take(20).forEach { sb.append(it).append('\n') }
+        if (removed.size > 20) sb.append("... (-${removed.size - 20} more removed)\n")
+        return sb.toString().trim()
     }
 
     fun getLastSnapshot(): ScreenSnapshot? = lastSnapshot

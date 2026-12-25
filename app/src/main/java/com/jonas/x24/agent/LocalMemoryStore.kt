@@ -18,7 +18,7 @@ class LocalMemoryStore(context: Context) {
             apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
             model = prefs.getString(KEY_MODEL, defaultModel)?.takeIf { it.isNotBlank() } ?: defaultModel,
             visionModel = prefs.getString(KEY_VISION_MODEL, DEFAULT_WORKER_VISION_MODEL) ?: DEFAULT_WORKER_VISION_MODEL,
-            maxSteps = prefs.getInt(KEY_MAX_STEPS, 8).coerceIn(1, 20),
+            maxSteps = prefs.getInt(KEY_MAX_STEPS, 12).coerceIn(1, 40),
             confirmSensitive = prefs.getBoolean(KEY_CONFIRM_SENSITIVE, true),
             voiceOut = prefs.getBoolean(KEY_VOICE_OUT, true),
             autoReadScreen = prefs.getBoolean(KEY_AUTO_READ_SCREEN, true),
@@ -44,7 +44,7 @@ class LocalMemoryStore(context: Context) {
             .putString(KEY_API_KEY, config.apiKey.trim())
             .putString(KEY_MODEL, config.model.trim().ifEmpty { defaultModel })
             .putString(KEY_VISION_MODEL, config.visionModel.trim().ifEmpty { DEFAULT_WORKER_VISION_MODEL })
-            .putInt(KEY_MAX_STEPS, config.maxSteps.coerceIn(1, 20))
+            .putInt(KEY_MAX_STEPS, config.maxSteps.coerceIn(1, 40))
             .putBoolean(KEY_CONFIRM_SENSITIVE, config.confirmSensitive)
             .putBoolean(KEY_VOICE_OUT, config.voiceOut)
             .putBoolean(KEY_AUTO_READ_SCREEN, config.autoReadScreen)

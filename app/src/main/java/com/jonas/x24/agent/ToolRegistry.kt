@@ -24,13 +24,26 @@ class ToolRegistry(
         val access = x24AccessibilityService.instance
 
         return when (call.name) {
-            // --- Screen Perception ---
+            // --- Screen Perception (Event-Driven + Diff Mode) ---
             "read_screen" -> {
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off. Enable it in Jarvis -> Permissions.")
                 } else {
-                    val snap = access.captureSnapshot()
-                    ToolResult(call.id, call.name, true, snap.toPromptSummary())
+                    val forceFull = call.getBoolean("full", false)
+                    val out = access.captureSnapshotOrDiff(maxNodes = 140, forceFull = forceFull)
+                    ToolResult(call.id, call.name, true, out)
+                }
+            }
+
+            "wait_for_change" -> {
+                if (access == null) {
+                    ToolResult(call.id, call.name, false, "Accessibility Service is off.")
+                } else {
+                    val timeoutSecs = call.getInt("timeout_seconds", 30).coerceIn(2, 120)
+                    val ignoreClocks = if (call.args.has("ignore_clocks")) call.getBoolean("ignore_clocks", true) else true
+                    val watchText = call.getString("watch_text")
+                    val (ok, diff) = access.waitForMeaningfulChange(timeoutSecs, ignoreClocks, watchText)
+                    ToolResult(call.id, call.name, ok, diff)
                 }
             }
 
@@ -69,7 +82,8 @@ class ToolRegistry(
                         if (snapBefore != null && elBefore != null) {
                             appMemory.autoLearnFromElement(snapBefore, elBefore)
                         }
-                        delay(650)
+                        val settleMs = call.getInt("delay_ms", 280).coerceIn(80, 3000).toLong()
+                        delay(settleMs)
                     }
                     ToolResult(call.id, call.name, ok, msg)
                 }

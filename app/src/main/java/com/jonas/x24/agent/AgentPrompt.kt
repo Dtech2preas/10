@@ -13,9 +13,10 @@ object AgentPrompt {
 
     private const val TOOL_SCHEMA_DOC = """AVAILABLE TOOLS (return inside "tool_calls"):
 Screen perception & UI navigation:
-- read_screen {} -> Capture fresh indexed UI element list (#1, #2...) with bounds and IDs.
+- read_screen {"full"?: boolean} -> Returns a compact DIFF when unchanged app, or full indexed element list (#1, #2...) when {"full":true} or app changed.
+- wait_for_change {"timeout_seconds"?: number, "ignore_clocks"?: boolean, "watch_text"?: string} -> REAL-TIME EVENT WATCHER (0 LLM tokens while waiting!). Sleeps on Android AccessibilityEvent until meaningful UI changes (ignoring ticking MM:SS clocks by default) and returns ONLY the +added/-removed diff. ALWAYS prefer this over wait()+read_screen() when waiting for an opponent move, loading screen, or message!
 - take_screenshot {} -> Request a one-shot screenshot for visual inspection on the next step.
-- tap_element {"id": number} -> PREFERRED. Tap an element from the latest screen list by #id.
+- tap_element {"id": number, "delay_ms"?: number} -> PREFERRED. Tap an element from the latest screen list by #id (fast default delay_ms=280).
 - tap_text {"text": string} -> Tap a visible button/label matching text.
 - tap_coords {"x": number, "y": number} -> Tap raw screen pixels if needed.
 - long_press {"id"?: number, "text"?: string, "x"?: number, "y"?: number}
@@ -89,6 +90,7 @@ PROTOCOL:
 - Set "done": true and "tool_calls": [] once the task is complete or you only need to answer/ask the user.
 - Set "expect_reply": true whenever your reply asks the user a question or invites a follow-up (the mic will automatically re-open after you finish speaking!). Set false when no reply is needed.
 - FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
+- WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! Call wait_for_change {"timeout_seconds": 60} — it wakes instantaneously on Android AccessibilityEvent with 0 tokens spent while waiting and returns only the diff!
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
 - Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
