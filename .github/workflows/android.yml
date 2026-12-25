@@ -25,10 +25,45 @@ jobs:
         with:
           gradle-version: '8.2'
 
-      - name: Build Debug APK
+      - name: Decode signing keystore (if configured)
+        id: signing
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY" ] && [ -n "$ALIAS" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$SIGNING_KEY" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "KEYSTORE_FILE=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Signing keystore configured — building signed release APK."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets not yet configured — falling back to debug APK."
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          ALIAS: ${{ secrets.ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Upload Signed APK
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: x24-jarvis-v2-signed
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Build Debug APK (unsigned fallback)
+        if: steps.signing.outputs.enabled != 'true'
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK
+      - name: Upload Debug APK
+        if: steps.signing.outputs.enabled != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: x24-jarvis-v2-debug

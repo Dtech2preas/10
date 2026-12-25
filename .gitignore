@@ -2,3 +2,7 @@
 /build
 /.gradle
 /app/build
+
+# Signing keystores (never commit!)
+*.jks
+*.keystore
