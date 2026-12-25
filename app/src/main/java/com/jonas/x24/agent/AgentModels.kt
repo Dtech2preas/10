@@ -92,8 +92,8 @@ data class AgentApiResponse(
     val reply: String,
     val toolCalls: List<ToolCall>,
     val done: Boolean,
-    val expectReply: Boolean = false,
-    val rawError: String? = null
+    val rawError: String? = null,
+    val expectReply: Boolean = false
 )
 
 data class ScreenElement(
