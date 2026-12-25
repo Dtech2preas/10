@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +22,7 @@ import com.jonas.x24.agent.AgentClient
 import com.jonas.x24.agent.AgentConfig
 import com.jonas.x24.agent.AiProvider
 import com.jonas.x24.agent.AppMemoryStore
+import com.jonas.x24.agent.BrainBackupManager
 import com.jonas.x24.agent.LocalMemoryStore
 import com.jonas.x24.agent.TtsEngine
 import com.jonas.x24.agent.VoiceEngine
@@ -39,6 +41,16 @@ class SettingsActivity : AppCompatActivity() {
     private var selectedTtsEngine: TtsEngine = TtsEngine.GEMINI_TTS
     private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
     private var selectedAndroidVoice: String = ""
+
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val (_, msg) = BrainBackupManager.importFromUri(this, uri, memory, appMemory)
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            renderNotes()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +86,9 @@ class SettingsActivity : AppCompatActivity() {
         val swConfirm = findViewById<MaterialSwitch>(R.id.swConfirmSensitive)
         val swAutoScreen = findViewById<MaterialSwitch>(R.id.swAutoReadScreen)
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
+        val swProactive = findViewById<MaterialSwitch>(R.id.swProactive)
+        val tvPauseLabel = findViewById<TextView>(R.id.tvPauseLabel)
+        val sbPauseTimeout = findViewById<SeekBar>(R.id.sbPauseTimeout)
         val cgTtsEngine = findViewById<ChipGroup>(R.id.cgTtsEngine)
         val chipTtsGemini = findViewById<Chip>(R.id.chipTtsGemini)
         val chipTtsAndroid = findViewById<Chip>(R.id.chipTtsAndroid)
@@ -104,7 +119,12 @@ class SettingsActivity : AppCompatActivity() {
         swConfirm.isChecked = cfg.confirmSensitive
         swAutoScreen.isChecked = cfg.autoReadScreen
         swVoice.isChecked = cfg.voiceOut
+        swProactive.isChecked = cfg.proactiveEnabled
         etTtsModel.setText(cfg.ttsModel)
+
+        // Pause timeout range: 1.2s .. 5.2s (progress 0..40 => 100ms per step)
+        sbPauseTimeout.progress = (((cfg.pauseTimeoutMs - 1200L) / 100L).toInt()).coerceIn(0, 40)
+        fun currentPauseMs(): Long = 1200L + (sbPauseTimeout.progress * 100L)
 
         sbSpeechRate.progress = (((cfg.speechRate - 0.6f) / 0.8f) * 80f).toInt().coerceIn(0, 80)
         sbSpeechPitch.progress = (((cfg.speechPitch - 0.7f) / 0.6f) * 60f).toInt().coerceIn(0, 60)
@@ -123,6 +143,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             tvRateLabel.text = String.format(Locale.US, "Speed: %.2fx", currentRate())
             tvPitchLabel.text = String.format(Locale.US, "Pitch: %.2fx", currentPitch())
+            tvPauseLabel.text = String.format(Locale.US, "Mic wait after pause: %.1fs", currentPauseMs() / 1000f)
         }
 
         when (selectedTtsEngine) {
@@ -147,6 +168,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         sbSpeechRate.setOnSeekBarChangeListener(seekListener)
         sbSpeechPitch.setOnSeekBarChangeListener(seekListener)
+        sbPauseTimeout.setOnSeekBarChangeListener(seekListener)
 
         btnPickVoice.setOnClickListener {
             if (selectedTtsEngine == TtsEngine.GEMINI_TTS) {
@@ -187,12 +209,15 @@ class SettingsActivity : AppCompatActivity() {
             confirmSensitive = swConfirm.isChecked,
             voiceOut = swVoice.isChecked,
             autoReadScreen = swAutoScreen.isChecked,
+            proactiveEnabled = swProactive.isChecked,
+            overlayEnabled = cfg.overlayEnabled,
             ttsEngine = selectedTtsEngine,
             ttsVoice = selectedGeminiVoice,
             ttsModel = etTtsModel.text?.toString().orEmpty(),
             androidVoiceName = selectedAndroidVoice,
             speechRate = currentRate(),
-            speechPitch = currentPitch()
+            speechPitch = currentPitch(),
+            pauseTimeoutMs = currentPauseMs()
         )
 
         btnTestVoice.setOnClickListener {
@@ -318,6 +343,15 @@ class SettingsActivity : AppCompatActivity() {
             appMemory.clearAll()
             renderNotes()
             Toast.makeText(this, "Learned app layouts cleared.", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<Button>(R.id.btnExportBrain).setOnClickListener {
+            val (_, msg) = BrainBackupManager.exportToPublicDocuments(this, memory, appMemory)
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+
+        findViewById<Button>(R.id.btnImportBrain).setOnClickListener {
+            importBackupLauncher.launch(arrayOf("application/json", "*/*"))
         }
 
         renderNotes()

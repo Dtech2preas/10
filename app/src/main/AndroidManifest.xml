@@ -33,11 +33,12 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-    <!-- Visible active task indicator & battery exemption so OS doesn't kill Accessibility -->
+    <!-- Visible active task indicator, floating bubble & battery exemption -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Termux official RUN_COMMAND API (user must enable allow-external-apps=true in Termux) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
@@ -103,6 +104,28 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Displays live status and a stop control while the user-initiated AI assistant task runs." />
+        </service>
+
+        <!-- Draggable floating Jarvis Bubble overlay (user-enabled) -->
+        <service
+            android:name=".services.JarvisOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows a user-enabled floating voice bubble to talk to Jarvis over any app." />
+        </service>
+
+        <!-- Quick Settings tile to summon Jarvis from the notification shade -->
+        <service
+            android:name=".services.JarvisTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_cloud"
+            android:label="Jarvis"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <!-- Accessibility service for user-initiated screen perception & UI actions -->

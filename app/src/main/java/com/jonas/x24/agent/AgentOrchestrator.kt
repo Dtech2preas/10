@@ -18,7 +18,7 @@ interface AgentListener {
     fun onAddItem(item: TimelineItem)
     fun onUpdateItem(item: TimelineItem)
     suspend fun onRequestConfirmation(cardId: String, request: ConfirmationRequest): Boolean
-    fun onSpeak(text: String)
+    fun onSpeak(text: String, expectReply: Boolean = false)
 }
 
 /**
@@ -122,7 +122,7 @@ class AgentOrchestrator(
                 if (response.reply.isNotBlank()) {
                     listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), response.reply))
                     if (config.voiceOut && (response.done || response.toolCalls.isEmpty())) {
-                        listener.onSpeak(response.reply)
+                        listener.onSpeak(response.reply, response.expectReply)
                     }
                     conversationHistory.add(JsonObject().apply {
                         addProperty("role", "assistant")

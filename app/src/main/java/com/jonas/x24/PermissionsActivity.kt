@@ -68,6 +68,18 @@ class PermissionsActivity : AppCompatActivity() {
         }
 
         addRow(
+            title = "Floating Bubble (Draw Over Apps)",
+            desc = "Lets Jarvis float a draggable voice orb over any app so you aren't limited to the main screen.",
+            granted = Settings.canDrawOverlays(this),
+            actionLabel = "Allow"
+        ) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        }
+
+        addRow(
             title = "Notification Reader",
             desc = "Lets Jarvis read and reply to notifications (replies require your confirmation).",
             granted = x24NotificationService.instance != null,

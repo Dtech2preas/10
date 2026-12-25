@@ -224,6 +224,28 @@ class AppMemoryStore(context: Context) {
     }
 
     @Synchronized
+    fun getAllSnapshot(): Map<String, LearnedAppLayout> = loadAll()
+
+    @Synchronized
+    fun mergeAll(incoming: Map<String, LearnedAppLayout>): Int {
+        val current = loadAll()
+        var merged = 0
+        for ((pkg, layout) in incoming) {
+            val target = current[pkg] ?: LearnedAppLayout(pkg, layout.appLabel)
+            for ((k, ctrl) in layout.controls) {
+                val prev = target.controls[k]
+                if (prev == null || ctrl.hits >= prev.hits) {
+                    target.controls[k] = ctrl
+                }
+            }
+            current[pkg] = target
+            merged++
+        }
+        saveAll(current)
+        return merged
+    }
+
+    @Synchronized
     fun clearAll() {
         prefs.edit().remove(KEY_LAYOUTS).apply()
     }

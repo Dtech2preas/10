@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Base64
 import com.google.gson.Gson
@@ -51,17 +52,35 @@ class VoiceEngine(private val context: Context) {
 
     var onStatusNote: ((String) -> Unit)? = null
 
+    @Volatile
+    private var pendingOnDone: (() -> Unit)? = null
+
     init {
         androidTts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
             if (ttsReady) {
                 androidTts?.language = Locale.getDefault()
+                androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        val cb = pendingOnDone
+                        pendingOnDone = null
+                        if (cb != null) scope.launch { cb() }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        val cb = pendingOnDone
+                        pendingOnDone = null
+                        if (cb != null) scope.launch { cb() }
+                    }
+                })
             }
             DiagnosticLog.log("TTS", "Android TextToSpeech init ready=$ttsReady")
         }
     }
 
     fun stop() {
+        pendingOnDone = null
         speakJob?.cancel()
         speakJob = null
         val t = activeTrack
@@ -102,10 +121,21 @@ class VoiceEngine(private val context: Context) {
         }
     }
 
-    fun speak(rawText: String, config: AgentConfig, forcePreview: Boolean = false) {
-        if (!forcePreview && !config.voiceOut) return
+    fun speak(
+        rawText: String,
+        config: AgentConfig,
+        forcePreview: Boolean = false,
+        onFinished: (() -> Unit)? = null
+    ) {
+        if (!forcePreview && !config.voiceOut) {
+            onFinished?.invoke()
+            return
+        }
         val clean = sanitizeForSpeech(rawText)
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            onFinished?.invoke()
+            return
+        }
 
         stop()
 
@@ -115,6 +145,7 @@ class VoiceEngine(private val context: Context) {
 
         if (!useGemini) {
             DiagnosticLog.log("TTS", "Speaking via Android TTS (${clean.length} chars)")
+            pendingOnDone = onFinished
             speakAndroid(clean, config)
             return
         }
@@ -141,6 +172,7 @@ class VoiceEngine(private val context: Context) {
                         nextFetch?.cancel()
                         DiagnosticLog.log("TTS", "Gemini TTS chunk ${i + 1} failed ($err) -> Android fallback")
                         val remaining = sentences.drop(i).joinToString(" ")
+                        pendingOnDone = onFinished
                         speakAndroid(remaining, config)
                         return@launch
                     }
@@ -157,10 +189,12 @@ class VoiceEngine(private val context: Context) {
                     if (nextFetch != null) currentFetch = nextFetch
                 }
                 DiagnosticLog.log("TTS", "Gemini TTS finished all ${sentences.size} chunks cleanly")
+                if (isActive) onFinished?.invoke()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 DiagnosticLog.log("TTS", "Gemini TTS cancelled")
             } catch (e: Exception) {
                 DiagnosticLog.err("TTS", "Gemini TTS unexpected error", e)
+                pendingOnDone = onFinished
                 speakAndroid(clean, config)
             }
         }
@@ -310,6 +344,9 @@ class VoiceEngine(private val context: Context) {
         val engine = androidTts ?: return
         if (!ttsReady) {
             DiagnosticLog.log("TTS", "Android TTS not ready yet; skipped")
+            val cb = pendingOnDone
+            pendingOnDone = null
+            cb?.invoke()
             return
         }
         try {

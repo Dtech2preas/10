@@ -22,12 +22,15 @@ class LocalMemoryStore(context: Context) {
             confirmSensitive = prefs.getBoolean(KEY_CONFIRM_SENSITIVE, true),
             voiceOut = prefs.getBoolean(KEY_VOICE_OUT, true),
             autoReadScreen = prefs.getBoolean(KEY_AUTO_READ_SCREEN, true),
+            proactiveEnabled = prefs.getBoolean(KEY_PROACTIVE_ENABLED, true),
+            overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, false),
             ttsEngine = TtsEngine.fromId(prefs.getString(KEY_TTS_ENGINE, TtsEngine.GEMINI_TTS.id)),
             ttsVoice = prefs.getString(KEY_TTS_VOICE, DEFAULT_GEMINI_VOICE)?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_VOICE,
             ttsModel = prefs.getString(KEY_TTS_MODEL, DEFAULT_TTS_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_TTS_MODEL,
             androidVoiceName = prefs.getString(KEY_ANDROID_VOICE, "") ?: "",
             speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.6f, 1.6f),
-            speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 0.94f).coerceIn(0.6f, 1.5f)
+            speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 0.94f).coerceIn(0.6f, 1.5f),
+            pauseTimeoutMs = prefs.getLong(KEY_PAUSE_TIMEOUT_MS, 2600L).coerceIn(1200L, 6000L)
         )
     }
 
@@ -43,12 +46,15 @@ class LocalMemoryStore(context: Context) {
             .putBoolean(KEY_CONFIRM_SENSITIVE, config.confirmSensitive)
             .putBoolean(KEY_VOICE_OUT, config.voiceOut)
             .putBoolean(KEY_AUTO_READ_SCREEN, config.autoReadScreen)
+            .putBoolean(KEY_PROACTIVE_ENABLED, config.proactiveEnabled)
+            .putBoolean(KEY_OVERLAY_ENABLED, config.overlayEnabled)
             .putString(KEY_TTS_ENGINE, config.ttsEngine.id)
             .putString(KEY_TTS_VOICE, config.ttsVoice.trim().ifEmpty { DEFAULT_GEMINI_VOICE })
             .putString(KEY_TTS_MODEL, config.ttsModel.trim().ifEmpty { DEFAULT_TTS_MODEL })
             .putString(KEY_ANDROID_VOICE, config.androidVoiceName.trim())
             .putFloat(KEY_SPEECH_RATE, config.speechRate.coerceIn(0.6f, 1.6f))
             .putFloat(KEY_SPEECH_PITCH, config.speechPitch.coerceIn(0.6f, 1.5f))
+            .putLong(KEY_PAUSE_TIMEOUT_MS, config.pauseTimeoutMs.coerceIn(1200L, 6000L))
             .apply()
     }
 
@@ -98,12 +104,15 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_CONFIRM_SENSITIVE = "confirm_sensitive"
         private const val KEY_VOICE_OUT = "voice_out"
         private const val KEY_AUTO_READ_SCREEN = "auto_read_screen"
+        private const val KEY_PROACTIVE_ENABLED = "proactive_enabled"
+        private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_TTS_ENGINE = "tts_engine"
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_TTS_MODEL = "tts_model"
         private const val KEY_ANDROID_VOICE = "android_voice"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_SPEECH_PITCH = "speech_pitch"
+        private const val KEY_PAUSE_TIMEOUT_MS = "pause_timeout_ms"
         private const val KEY_MEMORY_NOTES = "memory_notes"
 
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"

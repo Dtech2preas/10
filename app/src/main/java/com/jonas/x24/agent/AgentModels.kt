@@ -33,12 +33,15 @@ data class AgentConfig(
     val confirmSensitive: Boolean = true,
     val voiceOut: Boolean = true,
     val autoReadScreen: Boolean = true,
+    val proactiveEnabled: Boolean = true,
+    val overlayEnabled: Boolean = false,
     val ttsEngine: TtsEngine = TtsEngine.GEMINI_TTS,
     val ttsVoice: String = "Charon",
     val ttsModel: String = "gemini-2.5-flash-preview-tts",
     val androidVoiceName: String = "",
     val speechRate: Float = 1.0f,
-    val speechPitch: Float = 0.94f
+    val speechPitch: Float = 0.94f,
+    val pauseTimeoutMs: Long = 2600L
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()
@@ -89,6 +92,7 @@ data class AgentApiResponse(
     val reply: String,
     val toolCalls: List<ToolCall>,
     val done: Boolean,
+    val expectReply: Boolean = false,
     val rawError: String? = null
 )
 

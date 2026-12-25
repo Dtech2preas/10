@@ -1,0 +1,278 @@
+package com.jonas.x24.agent
+
+import android.content.Context
+import com.jonas.x24.commands.CommandManager
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Shared singleton session connecting MainActivity and JarvisOverlayService
+ * to the exact same live brain, conversation timeline, voice engine, and
+ * voice-confirmation / auto-follow-up mic callbacks.
+ */
+object JarvisSession : AgentListener {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    private var initialized = false
+
+    lateinit var memory: LocalMemoryStore
+        private set
+    lateinit var appMemory: AppMemoryStore
+        private set
+    lateinit var commands: CommandManager
+        private set
+    lateinit var termux: TermuxBridge
+        private set
+    lateinit var client: AgentClient
+        private set
+    lateinit var voice: VoiceEngine
+        private set
+    lateinit var orchestrator: AgentOrchestrator
+        private set
+    lateinit var proactive: ProactiveEngine
+        private set
+
+    val items = CopyOnWriteArrayList<TimelineItem>()
+    private val uiListeners = CopyOnWriteArrayList<AgentListener>()
+
+    /** Callback fired on the main thread when Jarvis finishes speaking a question or confirmation prompt. */
+    @Volatile
+    var onAutoListenRequested: ((forConfirmation: Boolean) -> Unit)? = null
+
+    @Volatile
+    var onOverlayAutoListenRequested: ((forConfirmation: Boolean) -> Unit)? = null
+
+    private fun triggerAutoListen(forConfirmation: Boolean) {
+        val uiCb = onAutoListenRequested
+        if (uiCb != null) {
+            uiCb(forConfirmation)
+        } else {
+            onOverlayAutoListenRequested?.invoke(forConfirmation)
+        }
+    }
+
+    @Volatile
+    var currentStatus: String = "Ready"
+        private set
+
+    @Volatile
+    var isRunning: Boolean = false
+        private set
+
+    @Volatile
+    var lastInteractionAt: Long = 0L
+        private set
+
+    @Volatile
+    var lastAssistantReply: String = ""
+        private set
+
+    private var pendingConfirmId: String? = null
+    private var pendingConfirmDeferred: CompletableDeferred<Boolean>? = null
+    private var pendingConfirmCard: TimelineItem.ConfirmCard? = null
+
+    fun ensureInit(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val appCtx = context.applicationContext
+            DiagnosticLog.init(appCtx)
+            memory = LocalMemoryStore(appCtx)
+            appMemory = AppMemoryStore(appCtx)
+            commands = CommandManager(appCtx)
+            termux = TermuxBridge(appCtx)
+            client = AgentClient()
+            voice = VoiceEngine(appCtx).apply {
+                onStatusNote = { note ->
+                    if (!isRunning) {
+                        currentStatus = note
+                        uiListeners.forEach { it.onStatus(note, false) }
+                    }
+                }
+            }
+            orchestrator = AgentOrchestrator(appCtx, memory, appMemory, client, commands, termux, this)
+            proactive = ProactiveEngine(appCtx, memory, client, commands)
+            initialized = true
+        }
+    }
+
+    fun addUiListener(listener: AgentListener) {
+        if (!uiListeners.contains(listener)) {
+            uiListeners.add(listener)
+        }
+    }
+
+    fun removeUiListener(listener: AgentListener) {
+        uiListeners.remove(listener)
+    }
+
+    fun submitUserPrompt(text: String, attachScreenshot: Boolean = false) {
+        if (!initialized || text.isBlank()) return
+        val clean = text.trim()
+
+        // If awaiting confirmation, handle natural voice yes/no right away!
+        if (pendingConfirmId != null) {
+            val handled = tryHandleVoiceConfirmation(clean)
+            if (handled) return
+        }
+
+        lastInteractionAt = System.currentTimeMillis()
+        voice.stop()
+        scope.launch {
+            orchestrator.runTurn(clean, attachScreenshot = attachScreenshot)
+        }
+    }
+
+    fun tryHandleVoiceConfirmation(spoken: String): Boolean {
+        val norm = spoken.trim().lowercase().replace(Regex("[^a-z\\s]"), "").trim()
+        val approveWords = setOf(
+            "yes", "yeah", "yep", "sure", "ok", "okay", "approve",
+            "approved", "go ahead", "do it", "run it", "confirm", "please"
+        )
+        val denyWords = setOf(
+            "no", "nope", "nah", "cancel", "deny", "denied", "stop", "dont", "do not", "abort", "skip"
+        )
+        return when {
+            approveWords.any { norm == it || norm.startsWith("$it ") } -> {
+                resolveConfirmation(pendingConfirmId, true)
+                true
+            }
+            denyWords.any { norm == it || norm.startsWith("$it ") } -> {
+                resolveConfirmation(pendingConfirmId, false)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun cancelRun() {
+        if (!initialized) return
+        voice.stop()
+        resolveConfirmation(pendingConfirmId, false)
+        orchestrator.cancelActiveRun()
+    }
+
+    fun clearAll() {
+        if (!initialized) return
+        cancelRun()
+        orchestrator.clearHistory()
+        items.clear()
+        lastAssistantReply = ""
+        postLocalAssistantMessage("Fresh slate. What are we getting into?")
+    }
+
+    fun postLocalAssistantMessage(
+        text: String,
+        speakIfEnabled: Boolean = false,
+        expectReply: Boolean = false
+    ) {
+        if (!initialized || text.isBlank()) return
+        val item = TimelineItem.AssistantMessage(UUID.randomUUID().toString(), text)
+        lastAssistantReply = text
+        items.add(item)
+        uiListeners.forEach { it.onAddItem(item) }
+        if (speakIfEnabled && memory.loadConfig().voiceOut) {
+            onSpeak(text, expectReply)
+        } else if (expectReply) {
+            triggerAutoListen(false)
+        }
+    }
+
+    fun resolveConfirmation(cardId: String?, approved: Boolean) {
+        val targetId = cardId ?: pendingConfirmId ?: return
+        if (targetId != pendingConfirmId) return
+        val card = pendingConfirmCard
+        val deferred = pendingConfirmDeferred
+        pendingConfirmId = null
+        pendingConfirmCard = null
+        pendingConfirmDeferred = null
+
+        if (card != null) {
+            val updated = card.copy(resolved = true, approved = approved)
+            replaceItem(updated)
+            uiListeners.forEach { it.onUpdateItem(updated) }
+        }
+        deferred?.complete(approved)
+    }
+
+    fun hasPendingConfirmation(): Boolean = pendingConfirmId != null
+    fun getPendingConfirmation(): TimelineItem.ConfirmCard? = pendingConfirmCard
+
+    private fun replaceItem(updated: TimelineItem) {
+        val idx = items.indexOfFirst { it.id == updated.id }
+        if (idx >= 0) items[idx] = updated
+    }
+
+    // --- AgentListener ---
+
+    override fun onStatus(status: String, running: Boolean) {
+        currentStatus = status
+        isRunning = running
+        uiListeners.forEach { it.onStatus(status, running) }
+    }
+
+    override fun onAddItem(item: TimelineItem) {
+        if (item is TimelineItem.AssistantMessage) {
+            lastAssistantReply = item.text
+        }
+        items.add(item)
+        while (items.size > 160) {
+            try { items.removeAt(0) } catch (_: Exception) { break }
+        }
+        uiListeners.forEach { it.onAddItem(item) }
+    }
+
+    override fun onUpdateItem(item: TimelineItem) {
+        replaceItem(item)
+        uiListeners.forEach { it.onUpdateItem(item) }
+    }
+
+    override suspend fun onRequestConfirmation(cardId: String, request: ConfirmationRequest): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        val card = TimelineItem.ConfirmCard(cardId, request)
+        pendingConfirmId = cardId
+        pendingConfirmCard = card
+        pendingConfirmDeferred = deferred
+        items.add(card)
+        uiListeners.forEach { it.onAddItem(card) }
+
+        // Ask verbally if Voice Out is enabled, then auto-open mic for yes/no!
+        val cfg = memory.loadConfig()
+        if (cfg.voiceOut) {
+            val spokenPrompt = "${request.title} ${request.summary}. Say yes to approve or no to cancel."
+            voice.speak(spokenPrompt, cfg) {
+                if (pendingConfirmId == cardId) {
+                    triggerAutoListen(true)
+                }
+            }
+        }
+
+        return try {
+            deferred.await()
+        } finally {
+            if (pendingConfirmId == cardId) {
+                pendingConfirmId = null
+                pendingConfirmCard = null
+                pendingConfirmDeferred = null
+            }
+        }
+    }
+
+    override fun onSpeak(text: String, expectReply: Boolean) {
+        if (!initialized) return
+        lastAssistantReply = text
+        val cfg = memory.loadConfig()
+        voice.speak(text, cfg) {
+            if (expectReply && !isRunning) {
+                triggerAutoListen(false)
+            }
+        }
+    }
+}
