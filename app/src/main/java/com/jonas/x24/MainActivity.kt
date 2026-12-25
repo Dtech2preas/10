@@ -20,6 +20,7 @@ import com.google.android.material.chip.Chip
 import com.jonas.x24.agent.AgentClient
 import com.jonas.x24.agent.AgentListener
 import com.jonas.x24.agent.AgentOrchestrator
+import com.jonas.x24.agent.AppMemoryStore
 import com.jonas.x24.agent.ConfirmationRequest
 import com.jonas.x24.agent.LocalMemoryStore
 import com.jonas.x24.agent.TermuxBridge
@@ -76,11 +77,12 @@ class MainActivity : AppCompatActivity(), AgentListener {
         setContentView(R.layout.activity_main)
 
         memory = LocalMemoryStore(this)
+        val appMemory = AppMemoryStore(this)
         voiceEngine = VoiceEngine(this)
         val commands = CommandManager(this)
         val termux = TermuxBridge(this)
         val client = AgentClient()
-        orchestrator = AgentOrchestrator(this, memory, client, commands, termux, this)
+        orchestrator = AgentOrchestrator(this, memory, appMemory, client, commands, termux, this)
 
         rvTimeline = findViewById(R.id.rvTimeline)
         tvStatus = findViewById(R.id.tvStatus)

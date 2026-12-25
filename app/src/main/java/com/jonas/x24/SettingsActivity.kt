@@ -20,6 +20,7 @@ import com.google.android.material.textfield.TextInputLayout
 import com.jonas.x24.agent.AgentClient
 import com.jonas.x24.agent.AgentConfig
 import com.jonas.x24.agent.AiProvider
+import com.jonas.x24.agent.AppMemoryStore
 import com.jonas.x24.agent.LocalMemoryStore
 import com.jonas.x24.agent.TtsEngine
 import com.jonas.x24.agent.VoiceEngine
@@ -29,7 +30,10 @@ import kotlinx.coroutines.launch
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var memory: LocalMemoryStore
+    private lateinit var appMemory: AppMemoryStore
     private lateinit var tvMemoryList: TextView
+    private lateinit var tvAppLayoutsHeader: TextView
+    private lateinit var tvAppLayoutsList: TextView
     private lateinit var voiceEngine: VoiceEngine
     private var selectedProvider: AiProvider = AiProvider.GEMINI
     private var selectedTtsEngine: TtsEngine = TtsEngine.GEMINI_TTS
@@ -41,6 +45,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
 
         memory = LocalMemoryStore(this)
+        appMemory = AppMemoryStore(this)
         voiceEngine = VoiceEngine(this)
         val cfg = memory.loadConfig()
         selectedProvider = cfg.provider
@@ -87,6 +92,9 @@ class SettingsActivity : AppCompatActivity() {
         val etNewNote = findViewById<EditText>(R.id.etNewNote)
         val btnAddNote = findViewById<Button>(R.id.btnAddNote)
         val btnClearMemory = findViewById<Button>(R.id.btnClearMemory)
+        tvAppLayoutsHeader = findViewById(R.id.tvAppLayoutsHeader)
+        tvAppLayoutsList = findViewById(R.id.tvAppLayoutsList)
+        val btnClearAppLayouts = findViewById<Button>(R.id.btnClearAppLayouts)
 
         etWorkerUrl.setText(cfg.workerUrl)
         etApiKey.setText(cfg.apiKey)
@@ -306,6 +314,12 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Memory cleared.", Toast.LENGTH_SHORT).show()
         }
 
+        btnClearAppLayouts.setOnClickListener {
+            appMemory.clearAll()
+            renderNotes()
+            Toast.makeText(this, "Learned app layouts cleared.", Toast.LENGTH_SHORT).show()
+        }
+
         renderNotes()
     }
 
@@ -317,5 +331,8 @@ class SettingsActivity : AppCompatActivity() {
     private fun renderNotes() {
         val formatted = memory.formatMemoryForPrompt()
         tvMemoryList.text = formatted.ifEmpty { "(No notes saved yet.)" }
+        val (apps, controls) = appMemory.getStats()
+        tvAppLayoutsHeader.text = "Learned App Layouts ($apps apps · $controls buttons)"
+        tvAppLayoutsList.text = appMemory.formatSummary()
     }
 }

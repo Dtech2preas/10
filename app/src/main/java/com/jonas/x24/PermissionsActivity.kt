@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -106,6 +107,24 @@ class PermissionsActivity : AppCompatActivity() {
                 Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
                     .setData(Uri.parse("package:$packageName"))
             )
+        }
+
+        val pm = getSystemService(PowerManager::class.java)
+        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        addRow(
+            title = "Keep Alive (Battery Unrestricted)",
+            desc = "Stops Android / OEM battery savers from killing Jarvis and disabling Accessibility in the background. Also lock Jarvis in Recents & enable Auto-start if your phone has it.",
+            granted = batteryUnrestricted,
+            actionLabel = "Allow"
+        ) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(Uri.parse("package:$packageName"))
+                )
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
         }
 
         val nm = getSystemService(NotificationManager::class.java)

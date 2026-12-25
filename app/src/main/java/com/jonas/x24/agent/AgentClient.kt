@@ -34,12 +34,13 @@ class AgentClient {
         screenSummary: String,
         deviceSummary: String,
         memoryNotes: String,
+        appLayoutMemory: String,
         screenshotBase64: String?
     ): AgentApiResponse = withContext(Dispatchers.IO) {
         when (config.provider) {
-            AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
-            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
-            AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
+            AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
+            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
+            AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64)
         }
     }
 
@@ -51,6 +52,7 @@ class AgentClient {
         screenSummary: String,
         deviceSummary: String,
         memoryNotes: String,
+        appLayoutMemory: String,
         screenshotBase64: String?
     ): AgentApiResponse {
         val apiKey = config.apiKey.trim()
@@ -67,7 +69,7 @@ class AgentClient {
             .removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes)
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory)
 
         val contents = JsonArray()
         for (el in history) {
@@ -185,6 +187,7 @@ class AgentClient {
         screenSummary: String,
         deviceSummary: String,
         memoryNotes: String,
+        appLayoutMemory: String,
         screenshotBase64: String?
     ): AgentApiResponse {
         val rawEndpoint = config.workerUrl.trim().trimEnd('/')
@@ -206,7 +209,7 @@ class AgentClient {
             else -> "$rawEndpoint/models/chat/completions?api-version=2024-05-01-preview"
         }
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes)
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory)
         val messages = JsonArray().apply {
             add(JsonObject().apply {
                 addProperty("role", "system")
@@ -287,6 +290,7 @@ class AgentClient {
         screenSummary: String,
         deviceSummary: String,
         memoryNotes: String,
+        appLayoutMemory: String,
         screenshotBase64: String?
     ): AgentApiResponse {
         val baseUrl = config.workerUrl.trim().trimEnd('/')
@@ -305,6 +309,7 @@ class AgentClient {
             addProperty("screen_context", screenSummary)
             addProperty("device_status", deviceSummary)
             addProperty("memory", memoryNotes)
+            addProperty("app_layout_memory", appLayoutMemory)
             if (screenshotBase64 != null) {
                 addProperty("screenshot_base64", screenshotBase64)
             }

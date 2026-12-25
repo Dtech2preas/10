@@ -28,12 +28,13 @@ interface AgentListener {
 class AgentOrchestrator(
     private val context: Context,
     private val memory: LocalMemoryStore,
+    private val appMemory: AppMemoryStore,
     private val client: AgentClient,
     private val commands: CommandManager,
     private val termux: TermuxBridge,
     private val listener: AgentListener
 ) {
-    private val tools = ToolRegistry(context, commands, termux, memory)
+    private val tools = ToolRegistry(context, commands, termux, memory, appMemory)
     private val conversationHistory = JsonArray()
 
     @Volatile
@@ -100,12 +101,19 @@ class AgentOrchestrator(
                 listener.onStatus(thinkingMsg, true)
                 AgentForegroundService.startOrUpdate(context, thinkingMsg)
 
+                val activePkg = lastSnapshot?.packageName
+                    ?: access?.getCurrentPackageName().orEmpty()
+                val appLayoutMemory = if (activePkg.isNotBlank() && activePkg != "unknown") {
+                    appMemory.formatForAppPrompt(activePkg)
+                } else ""
+
                 val response = client.step(
                     config = config,
                     history = conversationHistory,
                     screenSummary = screenSummary,
                     deviceSummary = commands.getDeviceStatusSummary(),
                     memoryNotes = memory.formatMemoryForPrompt(),
+                    appLayoutMemory = appLayoutMemory,
                     screenshotBase64 = pendingScreenshot
                 )
                 pendingScreenshot = null

@@ -45,10 +45,20 @@ class x24AccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()
-        if (!pkg.isNullOrBlank()) {
-            lastPackageName = pkg
+        try {
+            val pkg = event?.packageName?.toString()
+            if (!pkg.isNullOrBlank()) {
+                lastPackageName = pkg
+            }
+        } catch (e: Exception) {
+            Log.w("JarvisAccess", "Ignored accessibility event error", e)
         }
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        Log.w("JarvisAccess", "Accessibility service unbound by system")
+        instance = null
+        return super.onUnbind(intent)
     }
 
     override fun onInterrupt() {
@@ -248,6 +258,58 @@ class x24AccessibilityService : AccessibilityService() {
             ?: return false to "Element #$id not found in latest snapshot."
         longClick(el.centerX, el.centerY)
         return true to "Long-pressed #$id (${el.role} \"${el.label.take(40)}\")."
+    }
+
+    fun getCurrentPackageName(): String {
+        return try {
+            rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+                ?: lastPackageName
+        } catch (_: Exception) {
+            lastPackageName
+        }
+    }
+
+    fun getLastElement(id: Int): ScreenElement? =
+        lastSnapshot?.elements?.firstOrNull { it.id == id }
+
+    fun tapByViewId(simpleOrFullViewId: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val target = simpleOrFullViewId.trim()
+        if (target.isEmpty()) return false
+        val pkg = root.packageName?.toString().orEmpty()
+        val fullId = if (target.contains(":id/")) target else if (pkg.isNotBlank()) "$pkg:id/$target" else target
+        val nodes = try {
+            root.findAccessibilityNodeInfosByViewId(fullId)
+        } catch (_: Exception) {
+            null
+        }
+        if (!nodes.isNullOrEmpty()) {
+            for (n in nodes) {
+                if (performClickAncestor(n)) return true
+            }
+        }
+        // Fallback traversal matching suffix
+        return traverseAndClickByViewId(root, target.substringAfterLast("/"))
+    }
+
+    private fun traverseAndClickByViewId(node: AccessibilityNodeInfo?, suffix: String): Boolean {
+        if (node == null) return false
+        val id = node.viewIdResourceName?.substringAfterLast("/")
+        if (id != null && id.equals(suffix, ignoreCase = true) && node.isVisibleToUser) {
+            if (performClickAncestor(node)) return true
+        }
+        for (i in 0 until node.childCount) {
+            if (traverseAndClickByViewId(node.getChild(i), suffix)) return true
+        }
+        return false
+    }
+
+    fun tapNormalized(normX: Float, normY: Float): Boolean {
+        if (normX !in 0f..1f || normY !in 0f..1f) return false
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        tapCoords(w * normX, h * normY)
+        return true
     }
 
     fun tapCoords(x: Float, y: Float) {

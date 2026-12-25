@@ -57,13 +57,18 @@ Device & utilities:
 - send_sms {"to": string, "message": string} (user approval required)
 - get_device_status {}
 - get_location {}
-- remember_note {"note": string} -> Save a helpful user preference or app layout tip locally.
+- remember_note {"note": string} -> Save a helpful user preference locally.
+- remember_app_control {"action": string, "element_id"?: number, "label"?: string, "view_id"?: string, "norm_x"?: number, "norm_y"?: number, "app"?: string} -> Save a fixed button/tab for the current (or named) app so future turns tap it directly without reading the screen.
+- tap_learned_control {"action": string, "app"?: string} -> FAST PATH! Tap a previously learned control by viewId, label, or normalized screen position. Prefer this over read_screen when the button is in APP_LAYOUT_MEMORY.
+- get_app_memory {"app"?: string} -> View saved app layouts.
+- forget_app_control {"action": string, "app"?: string} -> Remove a stale learned button.
 - wait {"seconds": number}"""
 
     fun buildSystemPrompt(
         screenContext: String,
         deviceStatus: String,
-        memoryNotes: String
+        memoryNotes: String,
+        appLayoutMemory: String = ""
     ): String {
         return """You are Jarvis (x24 v2), a sharp, helpful, transparent personal AI assistant running directly on the user's Android phone.
 
@@ -72,6 +77,8 @@ BEHAVIOR:
   {"reply": "short human response", "tool_calls": [{"name": "tool_name", "args": {...}}], "done": boolean}
 - Set "done": false when returning tool_calls whose results you need to inspect on the next step.
 - Set "done": true and "tool_calls": [] once the task is complete or you only need to answer/ask the user.
+- FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
+- When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
 - Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
 - Keep "reply" concise and natural (good for reading aloud and token-efficient).
@@ -85,6 +92,9 @@ ${deviceStatus.ifBlank { "(unavailable)" }}
 
 MEMORY_NOTES:
 ${memoryNotes.ifBlank { "(none yet)" }}
+
+APP_LAYOUT_MEMORY:
+${appLayoutMemory.ifBlank { "(none learned for current app yet)" }}
 
 CURRENT_SCREEN_CONTEXT:
 ${screenContext.ifBlank { "(unavailable)" }}"""

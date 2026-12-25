@@ -15,7 +15,8 @@ class ToolRegistry(
     private val context: Context,
     private val commands: CommandManager,
     private val termux: TermuxBridge,
-    private val memory: LocalMemoryStore
+    private val memory: LocalMemoryStore,
+    private val appMemory: AppMemoryStore
 ) {
 
     suspend fun execute(call: ToolCall): ToolResult {
@@ -51,8 +52,15 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
                     val id = call.getInt("id", -1)
+                    val snapBefore = access.getLastSnapshot()
+                    val elBefore = access.getLastElement(id)
                     val (ok, msg) = access.tapElementById(id)
-                    if (ok) delay(700)
+                    if (ok) {
+                        if (snapBefore != null && elBefore != null) {
+                            appMemory.autoLearnFromElement(snapBefore, elBefore)
+                        }
+                        delay(650)
+                    }
                     ToolResult(call.id, call.name, ok, msg)
                 }
             }
@@ -329,6 +337,89 @@ class ToolRegistry(
                 val note = call.getString("note")
                 val added = memory.addMemoryNote(note)
                 ToolResult(call.id, call.name, true, if (added) "Saved memory note: $note" else "Note already saved or empty.")
+            }
+
+            // --- Learned App Layouts (fast path without re-reading screen) ---
+            "remember_app_control" -> {
+                val action = call.getString("action")
+                if (action.isBlank()) {
+                    ToolResult(call.id, call.name, false, "Missing action name.")
+                } else {
+                    val snap = access?.getLastSnapshot()
+                    val elId = call.getInt("element_id", -1).takeIf { it > 0 }
+                    val el = if (elId != null) access?.getLastElement(elId) else null
+                    val pkg = call.getString("package")
+                        .ifBlank { snap?.packageName ?: access?.getCurrentPackageName().orEmpty() }
+                    val labelApp = call.getString("app")
+                        .ifBlank { snap?.appLabel ?: pkg }
+                    if (pkg.isBlank() || pkg == "unknown") {
+                        ToolResult(call.id, call.name, false, "Could not determine active app package.")
+                    } else {
+                        val normX = when {
+                            el != null && snap != null && snap.width > 0 -> el.centerX / snap.width.toFloat()
+                            call.args.has("norm_x") -> call.getFloat("norm_x", -1f)
+                            else -> -1f
+                        }
+                        val normY = when {
+                            el != null && snap != null && snap.height > 0 -> el.centerY / snap.height.toFloat()
+                            call.args.has("norm_y") -> call.getFloat("norm_y", -1f)
+                            else -> -1f
+                        }
+                        val saved = appMemory.saveControl(
+                            packageName = pkg,
+                            appLabel = labelApp,
+                            action = action,
+                            label = call.getString("label").ifBlank { el?.label.orEmpty() },
+                            viewId = call.getString("view_id").ifBlank { el?.viewId.orEmpty() },
+                            normX = normX,
+                            normY = normY
+                        )
+                        ToolResult(call.id, call.name, true, "Learned layout control for $labelApp: ${saved.toCompactLine()}")
+                    }
+                }
+            }
+
+            "tap_learned_control" -> {
+                if (access == null) {
+                    ToolResult(call.id, call.name, false, "Accessibility Service is off.")
+                } else {
+                    val action = call.getString("action")
+                    val appOrPkg = call.getString("app")
+                        .ifBlank { call.getString("package") }
+                        .ifBlank { access.getCurrentPackageName() }
+                    val found = appMemory.findControl(appOrPkg, action)
+                    if (found == null) {
+                        ToolResult(call.id, call.name, false, "No learned control '$action' for '$appOrPkg'. Call read_screen and save it with remember_app_control.")
+                    } else {
+                        val (layout, ctrl) = found
+                        val methodUsed = when {
+                            ctrl.viewId.isNotBlank() && access.tapByViewId(ctrl.viewId) -> "viewId (${ctrl.viewId})"
+                            ctrl.label.isNotBlank() && access.clickNodeByText(ctrl.label) -> "label (\"${ctrl.label}\")"
+                            ctrl.normX in 0f..1f && ctrl.normY in 0f..1f && access.tapNormalized(ctrl.normX, ctrl.normY) ->
+                                String.format(java.util.Locale.US, "pos (%.2f,%.2f)", ctrl.normX, ctrl.normY)
+                            else -> null
+                        }
+                        if (methodUsed != null) {
+                            appMemory.recordResult(layout.packageName, ctrl.action, true)
+                            delay(550)
+                            ToolResult(call.id, call.name, true, "Fast-tapped '${ctrl.action}' in ${layout.appLabel} via $methodUsed.")
+                        } else {
+                            appMemory.recordResult(layout.packageName, ctrl.action, false)
+                            ToolResult(call.id, call.name, false, "Learned control '${ctrl.action}' did not match current screen. Call read_screen to refresh it.")
+                        }
+                    }
+                }
+            }
+
+            "get_app_memory" -> {
+                ToolResult(call.id, call.name, true, appMemory.formatSummary(call.getString("app")))
+            }
+
+            "forget_app_control" -> {
+                val appOrPkg = call.getString("app")
+                    .ifBlank { access?.getCurrentPackageName().orEmpty() }
+                val ok = appMemory.forgetControl(appOrPkg, call.getString("action"))
+                ToolResult(call.id, call.name, ok, if (ok) "Removed learned control." else "Learned control not found.")
             }
 
             "wait" -> {
