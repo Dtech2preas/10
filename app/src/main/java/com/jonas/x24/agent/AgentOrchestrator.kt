@@ -81,17 +81,29 @@ class AgentOrchestrator(
             pendingScreenshot = x24AccessibilityService.instance?.takeScreenshotBase64()
         }
 
-        val maxSteps = config.maxSteps.coerceIn(1, 40)
+        fun effectiveLimit(cfg: AgentConfig): Int = when {
+            cfg.maxSteps == 0 -> 500
+            cfg.realtimeMode -> maxOf(cfg.maxSteps.coerceIn(1, 250), 250)
+            else -> cfg.maxSteps.coerceIn(1, 250)
+        }
+
+        var step = 1
+        var hitLimit = false
         var lastSnapshot: ScreenSnapshot? = null
         var ghostNudgeUsed = false
         val ghostActionRegex = Regex("\\b(playing|waiting|watching|tapping|checking|opening|moving|blocking|capturing|castling)\\b", RegexOption.IGNORE_CASE)
 
         try {
-            for (step in 1..maxSteps) {
+            while (true) {
                 currentCoroutineContext().ensureActive()
 
                 // Always read fresh config so tool updates like set_realtime_mode take effect immediately!
                 val stepConfig = memory.loadConfig()
+                val maxSteps = effectiveLimit(stepConfig)
+                if (step > maxSteps) {
+                    hitLimit = true
+                    break
+                }
 
                 val statusMsg = "Step $step/$maxSteps — Observing..."
                 listener.onStatus(statusMsg, true)
@@ -173,6 +185,7 @@ class AgentOrchestrator(
                 if (response.toolCalls.isEmpty() || response.done) {
                     break
                 }
+                ghostNudgeUsed = false
 
                 val resultSummary = StringBuilder()
                 for (call in response.toolCalls) {
@@ -218,7 +231,8 @@ class AgentOrchestrator(
                     if (res.screenshotBase64 != null) {
                         pendingScreenshot = res.screenshotBase64
                     }
-                    resultSummary.append("[${call.name} ${if (res.ok) "OK" else "ERROR"}]: ${res.output.take(2500)}\n")
+                    val outLimit = if (call.name == "read_screen" || call.name == "wait_for_change" || call.name == "list_apps") 8000 else 3500
+                    resultSummary.append("[${call.name} ${if (res.ok) "OK" else "ERROR"}]: ${res.output.take(outLimit)}\n")
                 }
 
                 if (resultSummary.isNotBlank()) {
@@ -228,6 +242,13 @@ class AgentOrchestrator(
                     })
                     trimHistory(16)
                 }
+                step++
+            }
+            if (hitLimit) {
+                val cfgNow = memory.loadConfig()
+                val limitMsg = "Paused at step limit (${effectiveLimit(cfgNow)}). Say 'continue' if you want me to keep going!"
+                listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), limitMsg))
+                if (cfgNow.voiceOut) listener.onSpeak(limitMsg, true)
             }
         } catch (_: CancellationException) {
             listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), "Stopped."))

@@ -113,7 +113,8 @@ class LogsActivity : AppCompatActivity() {
             append("Provider: ${cfg.provider.id} | Model: ${cfg.model}\n")
             append("Usage: $meter\n")
             append("Voice: ${if (cfg.voiceOut) "ON" else "OFF"} | TTS: ${cfg.ttsEngine.id} (${cfg.ttsVoice})\n")
-            append("Accessibility: ${if (accessOn) "ON" else "OFF"} | Realtime: ${if (cfg.realtimeMode) "ON" else "OFF"} | Battery Unrestricted: ${if (unrestricted) "YES" else "NO"} | Notifs: ${if (notifOn) "ON" else "OFF"}\n")
+            val stepsStr = if (cfg.maxSteps == 0) "Auto(500)" else if (cfg.realtimeMode) "${cfg.maxSteps}(RT>=250)" else "${cfg.maxSteps}"
+            append("Accessibility: ${if (accessOn) "ON" else "OFF"} | Realtime: ${if (cfg.realtimeMode) "ON" else "OFF"} | MaxSteps: $stepsStr | Battery: ${if (unrestricted) "YES" else "NO"} | Notifs: ${if (notifOn) "ON" else "OFF"}\n")
             append("Learned Layouts: $apps apps / $ctrls buttons\n")
             append("Last ACCESS event: ${DiagnosticLog.lastAccessEvent}")
         }

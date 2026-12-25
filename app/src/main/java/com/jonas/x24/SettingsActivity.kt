@@ -221,7 +221,7 @@ class SettingsActivity : AppCompatActivity() {
             apiKey = etApiKey.text?.toString().orEmpty(),
             model = etModel.text?.toString().orEmpty(),
             visionModel = etVisionModel.text?.toString().orEmpty(),
-            maxSteps = etMaxSteps.text?.toString()?.toIntOrNull() ?: 8,
+            maxSteps = etMaxSteps.text?.toString()?.toIntOrNull() ?: 25,
             confirmSensitive = swConfirm.isChecked,
             voiceOut = swVoice.isChecked,
             autoReadScreen = swAutoScreen.isChecked,

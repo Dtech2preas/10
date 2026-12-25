@@ -355,11 +355,14 @@ class x24AccessibilityService : AccessibilityService() {
         return cur.toPromptSummary(maxNodes)
     }
 
+    private fun isClockLike(label: String): Boolean =
+        clockRegex.matches(label) || label.contains("Auto-abort in", ignoreCase = true)
+
     private fun elementFingerprints(snap: ScreenSnapshot, ignoreClocks: Boolean): Set<String> {
         val out = LinkedHashSet<String>(snap.elements.size)
         for (el in snap.elements) {
             val lbl = el.label.trim()
-            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            if (ignoreClocks && isClockLike(lbl)) continue
             out.add("${el.role}|$lbl|${el.left},${el.top},${el.right},${el.bottom}")
         }
         return out
@@ -373,13 +376,13 @@ class x24AccessibilityService : AccessibilityService() {
         val oldMap = LinkedHashMap<String, ScreenElement>()
         for (el in oldSnap.elements) {
             val lbl = el.label.trim()
-            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            if (ignoreClocks && isClockLike(lbl)) continue
             oldMap["${el.role}|$lbl|${el.left},${el.top}"] = el
         }
         val newMap = LinkedHashMap<String, ScreenElement>()
         for (el in newSnap.elements) {
             val lbl = el.label.trim()
-            if (ignoreClocks && clockRegex.matches(lbl)) continue
+            if (ignoreClocks && isClockLike(lbl)) continue
             newMap["${el.role}|$lbl|${el.left},${el.top}"] = el
         }
         val added = newMap.entries.filter { it.key !in oldMap }.map { "+ ${it.value.toCompactLine()}" }
