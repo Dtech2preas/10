@@ -1,0 +1,191 @@
+package com.jonas.x24.agent
+
+import android.content.Context
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.jonas.x24.commands.CommandManager
+import com.jonas.x24.services.AgentForegroundService
+import com.jonas.x24.services.x24AccessibilityService
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+interface AgentListener {
+    fun onStatus(status: String, running: Boolean)
+    fun onAddItem(item: TimelineItem)
+    fun onUpdateItem(item: TimelineItem)
+    suspend fun onRequestConfirmation(cardId: String, request: ConfirmationRequest): Boolean
+    fun onSpeak(text: String)
+}
+
+/**
+ * Multi-step Observe -> Think -> Confirm -> Act -> Re-observe agent loop.
+ * Transparent, cancellable, and bound to a visible foreground notification.
+ */
+class AgentOrchestrator(
+    private val context: Context,
+    private val memory: LocalMemoryStore,
+    private val client: AgentClient,
+    private val commands: CommandManager,
+    private val termux: TermuxBridge,
+    private val listener: AgentListener
+) {
+    private val tools = ToolRegistry(context, commands, termux, memory)
+    private val conversationHistory = JsonArray()
+
+    @Volatile
+    private var activeJob: Job? = null
+
+    fun clearHistory() {
+        while (conversationHistory.size() > 0) conversationHistory.remove(0)
+    }
+
+    fun cancelActiveRun() {
+        activeJob?.cancel()
+        AgentForegroundService.stop(context)
+        listener.onStatus("Stopped", false)
+    }
+
+    suspend fun runTurn(
+        userText: String,
+        attachScreenshot: Boolean = false
+    ) = coroutineScope {
+        activeJob = currentCoroutineContext()[Job]
+        AgentForegroundService.onStopRequested = { cancelActiveRun() }
+
+        val config = memory.loadConfig()
+        val msgId = UUID.randomUUID().toString()
+        listener.onAddItem(TimelineItem.UserMessage(msgId, userText, attachScreenshot))
+
+        // Append user message to short-term conversation
+        conversationHistory.add(JsonObject().apply {
+            addProperty("role", "user")
+            addProperty("content", userText)
+        })
+        trimHistory(16)
+
+        var pendingScreenshot: String? = null
+        if (attachScreenshot) {
+            listener.onStatus("Capturing screen...", true)
+            pendingScreenshot = x24AccessibilityService.instance?.takeScreenshotBase64()
+        }
+
+        val maxSteps = config.maxSteps.coerceIn(1, 20)
+        var lastSnapshot: ScreenSnapshot? = null
+
+        try {
+            for (step in 1..maxSteps) {
+                currentCoroutineContext().ensureActive()
+
+                val statusMsg = "Step $step/$maxSteps — Observing..."
+                listener.onStatus(statusMsg, true)
+                AgentForegroundService.startOrUpdate(context, statusMsg)
+
+                val access = x24AccessibilityService.instance
+                lastSnapshot = if (config.autoReadScreen && access != null) {
+                    access.captureSnapshot()
+                } else {
+                    access?.getLastSnapshot()
+                }
+                val screenSummary = when {
+                    lastSnapshot != null -> lastSnapshot.toPromptSummary(maxElements = 85)
+                    access == null -> "(Accessibility Service is disabled — screen layout unavailable.)"
+                    else -> "(Screen auto-read is turned off.)"
+                }
+
+                val thinkingMsg = "Step $step/$maxSteps — Thinking..."
+                listener.onStatus(thinkingMsg, true)
+                AgentForegroundService.startOrUpdate(context, thinkingMsg)
+
+                val response = client.step(
+                    config = config,
+                    history = conversationHistory,
+                    screenSummary = screenSummary,
+                    deviceSummary = commands.getDeviceStatusSummary(),
+                    memoryNotes = memory.formatMemoryForPrompt(),
+                    screenshotBase64 = pendingScreenshot
+                )
+                pendingScreenshot = null
+
+                if (response.reply.isNotBlank()) {
+                    listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), response.reply))
+                    if (config.voiceOut && (response.done || response.toolCalls.isEmpty())) {
+                        listener.onSpeak(response.reply)
+                    }
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "assistant")
+                        addProperty("content", response.reply)
+                    })
+                }
+
+                if (response.toolCalls.isEmpty() || response.done) {
+                    break
+                }
+
+                val resultSummary = StringBuilder()
+                for (call in response.toolCalls) {
+                    currentCoroutineContext().ensureActive()
+                    val argsText = call.args.toString().take(160)
+                    val cardId = UUID.randomUUID().toString()
+
+                    // Safety confirmation check
+                    val confirmReq = SafetyGate.checkConfirmation(call, lastSnapshot, config.confirmSensitive)
+                    if (confirmReq != null) {
+                        listener.onStatus("Waiting for approval...", true)
+                        AgentForegroundService.startOrUpdate(context, "Waiting for approval: ${confirmReq.title}")
+                        val confirmId = UUID.randomUUID().toString()
+                        val approved = listener.onRequestConfirmation(confirmId, confirmReq)
+                        if (!approved) {
+                            listener.onAddItem(
+                                TimelineItem.ToolCard(cardId, call.name, argsText, "DENIED", "Cancelled by user.")
+                            )
+                            resultSummary.append("[${call.name}] DENIED by user. Do not retry this action unless asked.\n")
+                            continue
+                        }
+                    }
+
+                    val runningCard = TimelineItem.ToolCard(cardId, call.name, argsText, "RUNNING", "Executing...")
+                    listener.onAddItem(runningCard)
+                    listener.onStatus("Running ${call.name}...", true)
+                    AgentForegroundService.startOrUpdate(context, "Running ${call.name}...")
+
+                    val res = tools.execute(call)
+                    listener.onUpdateItem(
+                        runningCard.copy(
+                            status = if (res.ok) "OK" else "ERROR",
+                            output = res.output.take(1200)
+                        )
+                    )
+
+                    if (res.screenshotBase64 != null) {
+                        pendingScreenshot = res.screenshotBase64
+                    }
+                    resultSummary.append("[${call.name} ${if (res.ok) "OK" else "ERROR"}]: ${res.output.take(2500)}\n")
+                }
+
+                if (resultSummary.isNotBlank()) {
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "user")
+                        addProperty("content", "TOOL_RESULTS:\n${resultSummary.toString().trim()}\n\nContinue if more steps are needed, or reply concisely to the user with no tool_calls when done.")
+                    })
+                    trimHistory(16)
+                }
+            }
+        } catch (_: CancellationException) {
+            listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), "Stopped."))
+        } finally {
+            activeJob = null
+            AgentForegroundService.stop(context)
+            listener.onStatus("Ready", false)
+        }
+    }
+
+    private fun trimHistory(maxItems: Int) {
+        while (conversationHistory.size() > maxItems) {
+            conversationHistory.remove(0)
+        }
+    }
+}

@@ -1,6 +1,10 @@
 <resources>
-    <string name="app_name">Weather</string>
-    <string name="launcher_name">System Sync</string>
-    <string name="accessibility_service_label">System Sync Service</string>
-    <string name="accessibility_service_description">Allows System Sync to control your device, click buttons, and read screen content to assist you.</string>
+    <string name="app_name">Jarvis (x24)</string>
+    <string name="settings_title">Jarvis Settings</string>
+    <string name="permissions_title">Capabilities &amp; Permissions</string>
+    <string name="accessibility_service_label">Jarvis Screen Assistant</string>
+    <string name="accessibility_service_description">Lets Jarvis read the current screen layout, take on-demand screenshots, and perform taps, swipes, and typing when you ask it to.</string>
+    <string name="notification_service_label">Jarvis Notification Reader</string>
+    <string name="notif_channel_agent">Active Assistant Tasks</string>
+    <string name="notif_channel_agent_desc">Shows live progress and a Stop button whenever Jarvis is running a task you requested.</string>
 </resources>

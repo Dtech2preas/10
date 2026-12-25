@@ -1,558 +1,417 @@
 package com.jonas.x24.commands
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityService
-import android.bluetooth.BluetoothAdapter
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.app.SearchManager
+import android.bluetooth.BluetoothManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.Geocoder
-import android.location.Location
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.telephony.SmsManager
-import android.util.Log
 import android.view.KeyEvent
-import androidx.core.app.ActivityCompat
-import com.jonas.x24.services.x24AccessibilityService
-import com.jonas.x24.services.x24NotificationService
+import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
-import java.util.regex.Pattern
-import kotlin.math.abs
 
+/**
+ * Safe, transparent Android hardware & app controller used by ToolRegistry.
+ */
 class CommandManager(private val context: Context) {
 
-    fun executeCommand(rawText: String): String {
-        // Regex to find [[COMMAND:TYPE|VALUE]] or [[COMMAND:TYPE|VAL1|VAL2]]
-        val pattern = Pattern.compile("\\[\\[COMMAND:([^|\\]]+)(?:\\|([^\\]]+))?\\]\\]")
-        val matcher = pattern.matcher(rawText)
-
-        val additionalOutput = StringBuilder()
-
-        while (matcher.find()) {
-            val type = matcher.group(1)
-            val valueString = matcher.group(2) ?: ""
-
-            val result = performAction(type, valueString)
-
-            // Only append the result if there is one (e.g. read screen, open app error)
-            // It will be sent silently back to the AI loop.
-            if (!result.isNullOrEmpty()) {
-                additionalOutput.append("[$type Result]: ").append(result).append("\n")
-            } else {
-                additionalOutput.append("[$type Result]: Success.\n")
-            }
-        }
-
-        return additionalOutput.toString().trim()
+    fun getDeviceStatusSummary(): String {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val battery = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val charging = bm?.isCharging ?: false
+        val time = SimpleDateFormat("h:mm a, EEE MMM d yyyy", Locale.getDefault()).format(Date())
+        return "Time: $time | Battery: $battery%${if (charging) " (charging)" else ""} | Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
     }
 
-    private fun performAction(type: String, valueString: String): String? {
-        try {
-            when (type) {
-                                // Hardware / System
-                "FLASHLIGHT" -> toggleFlashlight(valueString == "ON")
-                "BLUETOOTH" -> toggleBluetooth(valueString == "ON")
-                "VOLUME" -> adjustVolume(valueString)
-                "BRIGHTNESS" -> adjustBrightness(valueString)
-                "WIFI" -> toggleWifi(valueString)
-                "MOBILE_DATA" -> openMobileDataSettings()
-                "BATTERY" -> return getBatteryLevel()
-                "LOCATION" -> return getLocation()
-                "DND" -> toggleDnd(valueString == "ON")
-                "ROTATE" -> toggleAutoRotate(valueString == "ON")
-                "DATE" -> return getDate()
-                "TIME" -> return getTime()
-                "DEVICE_INFO" -> return getDeviceInfo()
-
-                // Apps / Communication
-                "OPEN_APP" -> {
-                     if (!launchApp(valueString)) {
-                         return "I couldn't find an app named $valueString."
-                     }
-                }
-                "SEARCH_APP" -> {
-                    val parts = valueString.split("|", limit = 2)
-                    if (parts.size >= 2) {
-                        searchApp(parts[0], parts[1])
-                    }
-                }
-                "OPEN_URL" -> openUrl(valueString)
-                "CALL" -> makeCall(valueString)
-                "SMS" -> {
-                    val parts = valueString.split("|")
-                    if (parts.size >= 2) {
-                        sendSMS(parts[0], parts[1])
-                    }
-                }
-
-                // Media / Tools
-                "CAMERA" -> launchCamera()
-                "ALARM" -> setAlarm(valueString)
-                "TIMER" -> setTimer(valueString)
-                "MEDIA" -> controlMedia(valueString)
-                "RECORD_AUDIO" -> recordAudio()
-                "CALENDAR" -> createCalendarEvent(valueString)
-
-                // Accessibility / Navigation
-                "HOME" -> performGlobal(AccessibilityService.GLOBAL_ACTION_HOME)
-                "BACK" -> performGlobal(AccessibilityService.GLOBAL_ACTION_BACK)
-                "RECENTS" -> performGlobal(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                "LOCK" -> performGlobal(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-                "SCROLL" -> scroll(valueString)
-                "SWIPE" -> swipe(valueString)
-                "CLICK" -> click(valueString)
-                "LONG_CLICK" -> longClick(valueString)
-                "CLICK_TEXT" -> clickText(valueString)
-                "INPUT_TEXT" -> inputText(valueString)
-                "READ_SCREEN" -> return readScreen()
-                "READ_NOTIFICATIONS" -> return readNotifications()
-                "WAIT" -> Thread.sleep((valueString.toLongOrNull() ?: 2) * 1000)
-                "PRESS_ENTER" -> pressEnter()
-            }
+    fun setFlashlight(enable: Boolean): Pair<Boolean, String> {
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val torchId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false to "No flashlight hardware found."
+            cm.setTorchMode(torchId, enable)
+            true to "Flashlight turned ${if (enable) "ON" else "OFF"}."
         } catch (e: Exception) {
-            e.printStackTrace()
-            Log.e("CommandManager", "Error executing $type", e)
-            return "I had trouble with that command."
+            false to "Flashlight error: ${e.message}"
         }
-        return null
     }
 
-    // --- Implementation Details ---
-    // --- New Command Implementations ---
-
-    private fun openMobileDataSettings() {
-        val intent = Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
-
-    private fun toggleWifi(action: String) {
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Cannot toggle directly in Android 10+, fallback to settings
-            val intent = Intent(Settings.ACTION_WIFI_SETTINGS)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        } else {
-            @Suppress("DEPRECATION")
-            when (action) {
-                "ON" -> wifiManager?.isWifiEnabled = true
-                "OFF" -> wifiManager?.isWifiEnabled = false
-                "SETTINGS" -> {
-                    val intent = Intent(Settings.ACTION_WIFI_SETTINGS)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                }
+    fun setVolume(action: String, percent: Int? = null): Pair<Boolean, String> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (percent != null && percent in 0..100) {
+            val target = ((percent / 100f) * max).toInt().coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            return true to "Media volume set to $percent%."
+        }
+        return when (action.uppercase()) {
+            "UP" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                true to "Volume increased."
             }
+            "DOWN" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                true to "Volume decreased."
+            }
+            "MAX" -> {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
+                true to "Volume set to max."
+            }
+            "MUTE" -> {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                true to "Media muted."
+            }
+            else -> false to "Unknown volume action: $action"
         }
     }
 
-    private fun toggleDnd(enable: Boolean) {
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        if (notificationManager.isNotificationPolicyAccessGranted) {
-            val filter = if (enable) android.app.NotificationManager.INTERRUPTION_FILTER_NONE else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
-            notificationManager.setInterruptionFilter(filter)
-        } else {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        }
-    }
-
-    private fun toggleAutoRotate(enable: Boolean) {
+    fun setBrightness(action: String, percent: Int? = null): Pair<Boolean, String> {
         if (!Settings.System.canWrite(context)) {
-            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
-            intent.data = Uri.parse("package:" + context.packageName)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            return
+            openSettings("write_settings")
+            return false to "Grant 'Modify system settings' in the screen that just opened."
         }
-        Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enable) 1 else 0)
-    }
-
-    private fun getDate(): String {
-        return "Today is " + java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(java.util.Date())
-    }
-
-    private fun getTime(): String {
-        return "The time is " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date())
-    }
-
-    private fun getDeviceInfo(): String {
-        return "Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, running Android ${android.os.Build.VERSION.RELEASE}"
-    }
-
-    private fun openUrl(url: String) {
-        var finalUrl = url
-        if (!finalUrl.startsWith("http://") && !finalUrl.startsWith("https://")) {
-            finalUrl = "https://$finalUrl"
-        }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl))
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
-
-    private fun searchApp(appName: String, query: String) {
-        // Try launching and then input text if we can't formulate a specific intent
-        if (appName.equals("youtube", ignoreCase = true)) {
-            val intent = Intent(Intent.ACTION_SEARCH)
-            intent.setPackage("com.google.android.youtube")
-            intent.putExtra("query", query)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                // fallback
-                launchApp("youtube")
-                Thread.sleep(2000)
-                inputText(query)
-            }
-        } else if (appName.equals("web", ignoreCase = true) || appName.equals("google", ignoreCase = true)) {
-            val intent = Intent(Intent.ACTION_WEB_SEARCH)
-            intent.putExtra(android.app.SearchManager.QUERY, query)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        } else {
-            launchApp(appName)
-            Thread.sleep(2000)
-            inputText(query)
-        }
-    }
-
-    private fun recordAudio() {
-        val intent = Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Log.e("CommandManager", "No audio recorder app found.")
-        }
-    }
-
-    private fun createCalendarEvent(title: String) {
-        val intent = Intent(Intent.ACTION_INSERT)
-            .setData(android.provider.CalendarContract.Events.CONTENT_URI)
-            .putExtra(android.provider.CalendarContract.Events.TITLE, title)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Log.e("CommandManager", "No calendar app found.")
-        }
-    }
-
-    private fun swipe(direction: String) {
-        val service = x24AccessibilityService.instance
-        service?.swipe(direction)
-    }
-
-    private fun longClick(args: String) {
-        val service = x24AccessibilityService.instance
-        if (service == null) return
-
-        if (args.contains(",")) {
-            val parts = args.split(",")
-            if (parts.size == 2) {
-                val x = parts[0].toFloatOrNull() ?: 500f
-                val y = parts[1].toFloatOrNull() ?: 500f
-                service.longClick(x, y)
-            }
-        } else {
-            service.longClickText(args)
-        }
-    }
-
-
-    private fun performGlobal(action: Int) {
-        val service = x24AccessibilityService.instance
-        if (service != null) {
-            service.performGlobal(action)
-        } else {
-            Log.e("CommandManager", "Accessibility Service not connected.")
-        }
-    }
-
-    private fun readScreen(): String {
-        val service = x24AccessibilityService.instance ?: return "Accessibility service not running."
-        val rawContext = service.getScreenContext()
-
-        // Since we now have a silent Agentic Loop, we want to return the full raw context
-        // to the AI so it can figure out the coordinates and exact UI structure itself.
-        // It will NOT be spoken aloud anymore.
-        if (rawContext.isEmpty()) return "Screen is empty."
-        return rawContext
-    }
-
-    private fun scroll(direction: String) {
-        val service = x24AccessibilityService.instance
-        service?.scroll(direction)
-    }
-
-    private fun click(args: String) {
-        val service = x24AccessibilityService.instance
-        if (service == null) return
-
-        if (args.contains(",")) {
-            // Coordinate click: x,y
-            val parts = args.split(",")
-            if (parts.size == 2) {
-                val x = parts[0].toFloatOrNull() ?: 500f
-                val y = parts[1].toFloatOrNull() ?: 500f
-                service.click(x, y)
-            }
-        }
-    }
-
-    private fun clickText(text: String) {
-        val service = x24AccessibilityService.instance
-        if (service?.clickNodeByText(text) == true) {
-            // Success
-        } else {
-             // Fallback or Log
-             Log.w("Cmd", "Could not find text: $text")
-        }
-    }
-
-    private fun inputText(text: String) {
-        val service = x24AccessibilityService.instance
-        service?.inputText(text)
-    }
-
-    private fun controlMedia(action: String) {
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val eventTime = android.os.SystemClock.uptimeMillis()
-
-        val key = when(action) {
-            "PLAY", "PAUSE" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            "NEXT" -> KeyEvent.KEYCODE_MEDIA_NEXT
-            "PREVIOUS" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            else -> return
-        }
-
-        audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, key, 0))
-        audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, key, 0))
-    }
-
-    private fun toggleFlashlight(enable: Boolean) {
-        val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        try {
-             val cameraId = cameraManager.cameraIdList[0]
-             cameraManager.setTorchMode(cameraId, enable)
-        } catch (e: Exception) {
-             Log.e("Cmd", "Flashlight error", e)
-        }
-    }
-
-    private fun toggleBluetooth(enable: Boolean) {
-        val bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
-        if (ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-             return
-        }
-        if (enable) bluetoothAdapter?.enable() else bluetoothAdapter?.disable()
-    }
-
-    private fun adjustVolume(action: String) {
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        when (action) {
-            "UP" -> audioManager.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-            "DOWN" -> audioManager.adjustVolume(AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-            "MAX" -> audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI)
-            "MUTE" -> audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
-        }
-    }
-
-    private fun adjustBrightness(action: String) {
-        if (!Settings.System.canWrite(context)) return
-
         val resolver = context.contentResolver
-        var current = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
-
-        when (action) {
-            "UP" -> current = (current + 50).coerceAtMost(255)
-            "DOWN" -> current = (current - 50).coerceAtLeast(0)
-            "MAX" -> current = 255
+        val current = try {
+            Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
+        } catch (_: Exception) {
+            128
         }
-
-        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, current)
+        val target = when {
+            percent != null && percent in 0..100 -> ((percent / 100f) * 255).toInt()
+            action.equals("UP", true) -> (current + 50).coerceAtMost(255)
+            action.equals("DOWN", true) -> (current - 50).coerceAtLeast(10)
+            action.equals("MAX", true) -> 255
+            action.equals("MIN", true) -> 15
+            else -> return false to "Unknown brightness action: $action"
+        }
+        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, target.coerceIn(1, 255))
+        val pct = ((target / 255f) * 100).toInt()
+        return true to "Brightness set to ~$pct%."
     }
 
-    private fun launchApp(appName: String): Boolean {
-        val pm = context.packageManager
-        val packages = pm.getInstalledPackages(0)
-
-        // Exact match first
-        var targetPkg = packages.find {
-            it.applicationInfo.loadLabel(pm).toString().equals(appName, ignoreCase = true)
+    fun toggleDnd(enable: Boolean): Pair<Boolean, String> {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!nm.isNotificationPolicyAccessGranted) {
+            openSettings("dnd")
+            return false to "Grant Do Not Disturb access in Settings first."
         }
+        nm.setInterruptionFilter(
+            if (enable) NotificationManager.INTERRUPTION_FILTER_NONE
+            else NotificationManager.INTERRUPTION_FILTER_ALL
+        )
+        return true to "Do Not Disturb turned ${if (enable) "ON" else "OFF"}."
+    }
 
-        // Fuzzy match if exact fails
-        if (targetPkg == null) {
-            targetPkg = packages.maxByOrNull {
-                fuzzyScore(it.applicationInfo.loadLabel(pm).toString(), appName)
-            }
-
-            // Check if score is decent (arbitrary threshold)
-            val label = targetPkg?.applicationInfo?.loadLabel(pm)?.toString() ?: ""
-            if (fuzzyScore(label, appName) < 0.3) {
-                targetPkg = null // Too weak match
-            }
+    fun toggleAutoRotate(enable: Boolean): Pair<Boolean, String> {
+        if (!Settings.System.canWrite(context)) {
+            openSettings("write_settings")
+            return false to "Grant 'Modify system settings' first."
         }
+        Settings.System.putInt(
+            context.contentResolver,
+            Settings.System.ACCELEROMETER_ROTATION,
+            if (enable) 1 else 0
+        )
+        return true to "Auto-rotate turned ${if (enable) "ON" else "OFF"}."
+    }
 
-        if (targetPkg != null) {
-            val intent = pm.getLaunchIntentForPackage(targetPkg.packageName)
-            intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    @Suppress("DEPRECATION")
+    fun openSettings(panel: String): Pair<Boolean, String> {
+        val intent = when (panel.lowercase()) {
+            "wifi", "wi-fi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            } else Intent(Settings.ACTION_WIFI_SETTINGS)
+            "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "mobile_data", "data" -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "notifications", "notification_listener" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            "dnd" -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            "write_settings" -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+            "apps" -> Intent(Settings.ACTION_APPLICATION_SETTINGS)
+            "battery" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
             context.startActivity(intent)
-            try { Thread.sleep(3000) } catch (e: Exception) {}
-            return true
+            true to "Opened $panel settings."
+        } catch (e: Exception) {
+            false to "Could not open $panel settings: ${e.message}"
         }
-        return false
     }
 
-    // Simple similarity score (0.0 to 1.0)
-    private fun fuzzyScore(s1: String, s2: String): Double {
-        val longer = if (s1.length > s2.length) s1.lowercase() else s2.lowercase()
-        val shorter = if (s1.length > s2.length) s2.lowercase() else s1.lowercase()
+    fun listLaunchableApps(): String {
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        return if (apps.isEmpty()) "No launchable apps found."
+        else apps.take(80).joinToString("\n") { (label, pkg) -> "$label ($pkg)" }
+    }
 
-        if (longer.contains(shorter)) return 0.8 // High score for substring
+    fun launchApp(appName: String): Pair<Boolean, String> {
+        val query = appName.trim()
+        if (query.isEmpty()) return false to "Empty app name."
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val candidates = pm.queryIntentActivities(mainIntent, 0)
+            .map { Triple(it.loadLabel(pm).toString(), it.activityInfo.packageName, it) }
 
-        // Very basic char match count
-        var matches = 0
-        for (char in shorter) {
-            if (longer.contains(char)) matches++
+        val exact = candidates.firstOrNull {
+            it.first.equals(query, ignoreCase = true) || it.second.equals(query, ignoreCase = true)
         }
-        return matches.toDouble() / longer.length
+        val match = exact ?: candidates
+            .map { it to scoreMatch(it.first, it.second, query) }
+            .filter { it.second >= 0.45 }
+            .maxByOrNull { it.second }
+            ?.first
+
+        if (match == null) return false to "No installed app matched \"$query\"."
+        val launchIntent = pm.getLaunchIntentForPackage(match.second)
+            ?: return false to "Found ${match.first} (${match.second}) but it has no launch intent."
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(launchIntent)
+        return true to "Opened ${match.first} (${match.second})."
     }
 
-    private fun makeCall(number: String) {
-        val intent = Intent(Intent.ACTION_CALL)
-        intent.data = Uri.parse("tel:$number")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+    private fun scoreMatch(label: String, pkg: String, query: String): Double {
+        val l = label.lowercase()
+        val p = pkg.lowercase()
+        val q = query.lowercase()
+        return when {
+            l == q || p == q -> 1.0
+            l.startsWith(q) -> 0.92
+            l.contains(q) -> 0.85
+            p.contains(q) -> 0.72
+            else -> {
+                val qTokens = q.split(" ").filter { it.isNotBlank() }
+                val hits = qTokens.count { l.contains(it) || p.contains(it) }
+                if (qTokens.isEmpty()) 0.0 else (hits.toDouble() / qTokens.size) * 0.6
+            }
+        }
     }
 
-    private fun sendSMS(number: String, message: String) {
-        val smsManager = SmsManager.getDefault()
-        smsManager.sendTextMessage(number, null, message, null, null)
-    }
-
-    private fun launchCamera() {
-        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
-
-    private fun setAlarm(timeString: String) {
-        val parts = timeString.split(":")
-        if (parts.size == 2) {
-            val hour = parts[0].toInt()
-            val minute = parts[1].toInt()
-            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-                putExtra(AlarmClock.EXTRA_MESSAGE, "Set by x24")
-                putExtra(AlarmClock.EXTRA_HOUR, hour)
-                putExtra(AlarmClock.EXTRA_MINUTES, minute)
-                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+    fun openUrl(url: String): Pair<Boolean, String> {
+        val finalUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            true to "Opened $finalUrl"
+        } catch (e: Exception) {
+            false to "Could not open URL: ${e.message}"
         }
     }
 
-    private fun setTimer(secondsString: String) {
-        val seconds = secondsString.toIntOrNull() ?: 60
-        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+    fun searchApp(appName: String, query: String): Pair<Boolean, String> {
+        return try {
+            val intent = when (appName.lowercase()) {
+                "youtube" -> Intent(Intent.ACTION_SEARCH).apply {
+                    setPackage("com.google.android.youtube")
+                    putExtra("query", query)
+                }
+                "maps", "google maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+                "play", "play store" -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${Uri.encode(query)}"))
+                "web", "google", "browser" -> Intent(Intent.ACTION_WEB_SEARCH).apply {
+                    putExtra(SearchManager.QUERY, query)
+                }
+                else -> {
+                    val launched = launchApp(appName)
+                    return if (launched.first) true to "${launched.second} Ready to search for \"$query\"."
+                    else launched
+                }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true to "Searched \"$query\" in $appName."
+        } catch (e: Exception) {
+            false to "Search in $appName failed: ${e.message}"
+        }
+    }
+
+    fun mediaControl(action: String): Pair<Boolean, String> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val key = when (action.uppercase()) {
+            "PLAY", "PAUSE", "PLAY_PAUSE" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "NEXT" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "PREVIOUS", "PREV" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "STOP" -> KeyEvent.KEYCODE_MEDIA_STOP
+            else -> return false to "Unknown media action: $action"
+        }
+        val t = SystemClock.uptimeMillis()
+        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, key, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, key, 0))
+        return true to "Sent media command: $action"
+    }
+
+    fun setAlarm(hour: Int, minute: Int, message: String = "Jarvis alarm"): Pair<Boolean, String> {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+            putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
-    }
-
-    private fun openWifiSettings() {
-        val intent = Intent(Settings.ACTION_WIFI_SETTINGS)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-    }
-
-    private fun getBatteryLevel(): String {
-        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        return "Your battery is at $level percent."
-    }
-
-    private fun getLocation(): String {
-        if (ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-            ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            return "I need location permissions to do that."
+        return try {
+            context.startActivity(intent)
+            true to String.format(Locale.US, "Alarm set for %02d:%02d.", hour, minute)
+        } catch (e: Exception) {
+            false to "Could not set alarm: ${e.message}"
         }
+    }
 
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        var location: Location? = null
-        try {
-            location = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            if (location == null) {
-                location = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    fun setTimer(seconds: Int, message: String = "Jarvis timer"): Pair<Boolean, String> {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            true to "Timer set for ${seconds}s."
+        } catch (e: Exception) {
+            false to "Could not set timer: ${e.message}"
+        }
+    }
+
+    fun createCalendarEvent(title: String, description: String = ""): Pair<Boolean, String> {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title)
+            if (description.isNotBlank()) putExtra(CalendarContract.Events.DESCRIPTION, description)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            true to "Opened calendar to create \"$title\"."
+        } catch (e: Exception) {
+            false to "No calendar app available: ${e.message}"
+        }
+    }
+
+    fun openCamera(): Pair<Boolean, String> {
+        return try {
+            val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } catch(e: Exception) {
-            Log.e("CommandManager", "Location error", e)
+            context.startActivity(intent)
+            true to "Opened camera."
+        } catch (e: Exception) {
+            false to "Could not open camera: ${e.message}"
         }
+    }
 
-        if (location != null) {
-            val geocoder = Geocoder(context, Locale.getDefault())
-            try {
-                val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
-                if (!addresses.isNullOrEmpty()) {
-                    val address = addresses[0]
-                    val locStr = "${address.locality ?: "Unknown City"}, ${address.adminArea ?: ""}"
-                    return "You are currently in $locStr."
+    fun clipboardGet(): Pair<Boolean, String> {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        return true to if (text.isEmpty()) "(clipboard is empty)" else text.take(2000)
+    }
+
+    fun clipboardSet(text: String): Pair<Boolean, String> {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Jarvis", text))
+        return true to "Copied ${text.length} characters to clipboard."
+    }
+
+    fun makeCall(number: String): Pair<Boolean, String> {
+        val clean = number.trim()
+        if (clean.isEmpty()) return false to "Phone number is empty."
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val intent = Intent(if (hasPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL).apply {
+            data = Uri.parse("tel:${Uri.encode(clean)}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            true to if (hasPerm) "Calling $clean." else "Opened dialer with $clean (grant Phone permission for direct calls)."
+        } catch (e: Exception) {
+            false to "Could not call $clean: ${e.message}"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun sendSms(number: String, message: String): Pair<Boolean, String> {
+        val clean = number.trim()
+        if (clean.isEmpty() || message.isBlank()) return false to "Number or message is empty."
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        return try {
+            if (hasPerm) {
+                val sms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(SmsManager::class.java)
+                } else SmsManager.getDefault()
+                val parts = sms.divideMessage(message)
+                sms.sendMultipartTextMessage(clean, null, parts, null, null)
+                true to "SMS sent to $clean."
+            } else {
+                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(clean)}")).apply {
+                    putExtra("sms_body", message)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-            } catch (e: Exception) { }
-            return "Your coordinates are ${location.latitude}, ${location.longitude}."
-        }
-
-        return "I couldn't determine your location."
-    }
-
-
-    private fun pressEnter() {
-        val service = x24AccessibilityService.instance
-        if (service != null) {
-            // Usually, searching or submitting can be triggered via Editor Action or Key Event
-            // We simulate a DPAD center or Enter key if possible, or perform an action on the focused node
-            service.pressEnterOrSubmit()
-        }
-    }
-
-    private fun readNotifications(): String {
-        val activeNotifs = x24NotificationService.instance?.getActiveNotificationsList() ?: emptyList()
-        val recentNotifs = x24NotificationService.recentNotifications
-
-        if (activeNotifs.isEmpty() && recentNotifs.isEmpty()) {
-            return "You have no new notifications."
-        }
-
-        val sb = java.lang.StringBuilder()
-        if (activeNotifs.isNotEmpty()) {
-            sb.append("Current notifications: ")
-            for ((index, notif) in activeNotifs.withIndex()) {
-                sb.append("${index + 1}: $notif. ")
+                context.startActivity(intent)
+                true to "Opened SMS compose screen for $clean (grant SMS permission for direct send)."
             }
-        } else {
-            sb.append("No active notifications right now. ")
-            sb.append("Here are your recent notifications: ")
-            for ((index, notif) in recentNotifs.take(5).withIndex()) {
-                sb.append("${index + 1}: $notif. ")
-            }
+        } catch (e: Exception) {
+            false to "SMS failed: ${e.message}"
         }
-
-        return sb.toString()
     }
 
+    @SuppressLint("MissingPermission")
+    fun getLocation(): Pair<Boolean, String> {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return false to "Location permission not granted."
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            ?: return false to "No recent location fix available."
+        return try {
+            @Suppress("DEPRECATION")
+            val addrs = Geocoder(context, Locale.getDefault()).getFromLocation(loc.latitude, loc.longitude, 1)
+            val area = addrs?.firstOrNull()?.let { "${it.locality ?: ""} ${it.adminArea ?: ""}".trim() }
+            if (!area.isNullOrBlank()) true to "Location: $area (${loc.latitude}, ${loc.longitude})"
+            else true to "Coordinates: ${loc.latitude}, ${loc.longitude}"
+        } catch (_: Exception) {
+            true to "Coordinates: ${loc.latitude}, ${loc.longitude}"
+        }
+    }
+
+    fun isBluetoothEnabled(): Boolean {
+        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return bm?.adapter?.isEnabled ?: false
+    }
+
+    fun isWifiEnabled(): Boolean {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        return try { wm?.isWifiEnabled ?: false } catch (_: Exception) { false }
+    }
 }

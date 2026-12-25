@@ -1,170 +1,253 @@
 package com.jonas.x24
 
-import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.MotionEvent
-import android.widget.Button
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.jonas.x24.agent.AgentClient
+import com.jonas.x24.agent.AgentListener
+import com.jonas.x24.agent.AgentOrchestrator
+import com.jonas.x24.agent.ConfirmationRequest
+import com.jonas.x24.agent.LocalMemoryStore
+import com.jonas.x24.agent.TermuxBridge
+import com.jonas.x24.agent.TimelineItem
+import com.jonas.x24.commands.CommandManager
+import com.jonas.x24.ui.TimelineAdapter
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), AgentListener {
 
-    private val longPressHandler = Handler(Looper.getMainLooper())
-    private var isPressing = false
-    private val longPressRunnable = Runnable {
-        if (isPressing) {
-            val intent = Intent(this, AdminActivity::class.java)
-            startActivity(intent)
+    private lateinit var memory: LocalMemoryStore
+    private lateinit var orchestrator: AgentOrchestrator
+    private lateinit var adapter: TimelineAdapter
+
+    private lateinit var rvTimeline: RecyclerView
+    private lateinit var tvStatus: TextView
+    private lateinit var etPrompt: EditText
+    private lateinit var btnSend: MaterialButton
+    private lateinit var chipScreen: Chip
+    private lateinit var chipScreenshot: Chip
+    private lateinit var chipVoice: Chip
+
+    private var tts: TextToSpeech? = null
+    private var isRunning = false
+    private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val confirmItems = ConcurrentHashMap<String, TimelineItem.ConfirmCard>()
+
+    private val speechLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull().orEmpty()
+            if (spoken.isNotBlank()) {
+                etPrompt.setText(spoken)
+                submitPrompt(spoken)
+            }
         }
+    }
+
+    private val micPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceInput()
+        else Toast.makeText(this, "Microphone permission is required for voice input.", Toast.LENGTH_SHORT).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val prefs = getSharedPreferences("x24_prefs", Context.MODE_PRIVATE)
-        val savedRole = prefs.getString("ROLE", null)
-        val savedKey = prefs.getString("SESSION_KEY", null)
-        val bypassDecoy = intent.getBooleanExtra("bypass_decoy", false)
-
-        if (savedRole != null && savedKey != null) {
-            if (savedRole == "MONITOR") {
-                val intent = Intent(this, DeviceListActivity::class.java)
-                intent.putExtra("SESSION_KEY", savedKey)
-                startActivity(intent)
-                finish()
-                return
-            } else if (savedRole == "BE_MONITORED") {
-                var deviceId = prefs.getString("DEVICE_ID", null)
-                if (deviceId == null) {
-                    deviceId = java.util.UUID.randomUUID().toString()
-                    prefs.edit().putString("DEVICE_ID", deviceId).apply()
-                }
-
-                if (bypassDecoy) {
-                    val intent = Intent(this, BeMonitoredActivity::class.java)
-                    intent.putExtra("SESSION_KEY", savedKey)
-                    startActivity(intent)
-                    finish()
-                    return
-                } else {
-                    // Decoy action: Launch sync settings and finish
-                    val intent = Intent(android.provider.Settings.ACTION_SYNC_SETTINGS)
-                    startActivity(intent)
-                    finish()
-                    return
-                }
-            }
-        }
-
         setContentView(R.layout.activity_main)
 
-        val tvTitle = findViewById<TextView>(R.id.tvTitle)
-        tvTitle.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    isPressing = true
-                    longPressHandler.postDelayed(longPressRunnable, 10000)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    isPressing = false
-                    longPressHandler.removeCallbacks(longPressRunnable)
-                    true
-                }
-                else -> false
+        memory = LocalMemoryStore(this)
+        val commands = CommandManager(this)
+        val termux = TermuxBridge(this)
+        val client = AgentClient()
+        orchestrator = AgentOrchestrator(this, memory, client, commands, termux, this)
+
+        rvTimeline = findViewById(R.id.rvTimeline)
+        tvStatus = findViewById(R.id.tvStatus)
+        etPrompt = findViewById(R.id.etPrompt)
+        btnSend = findViewById(R.id.btnSend)
+        chipScreen = findViewById(R.id.chipScreen)
+        chipScreenshot = findViewById(R.id.chipScreenshot)
+        chipVoice = findViewById(R.id.chipVoice)
+
+        adapter = TimelineAdapter { cardId, approved ->
+            resolveConfirmation(cardId, approved)
+        }
+        rvTimeline.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
+        rvTimeline.adapter = adapter
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale.getDefault()
             }
         }
 
-        val etSessionKey = findViewById<EditText>(R.id.etSessionKey)
-        val btnMonitor = findViewById<Button>(R.id.btnMonitor)
-        val btnBeMonitored = findViewById<Button>(R.id.btnBeMonitored)
-        val progressBar = findViewById<android.widget.ProgressBar>(R.id.progressBar)
-
-        btnMonitor.setOnClickListener {
-            val key = etSessionKey.text.toString().trim()
-            if (key.isEmpty()) {
-                Toast.makeText(this, "Enter an access code", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+        findViewById<MaterialButton>(R.id.btnPermissions).setOnClickListener {
+            startActivity(Intent(this, PermissionsActivity::class.java))
+        }
+        findViewById<MaterialButton>(R.id.btnSettings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        findViewById<ImageButton>(R.id.btnClear).setOnClickListener {
+            orchestrator.cancelActiveRun()
+            orchestrator.clearHistory()
+            adapter.setItems(emptyList())
+            showWelcomeMessage()
+        }
+        findViewById<MaterialButton>(R.id.btnMic).setOnClickListener {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startVoiceInput()
+            } else {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
-
-            btnMonitor.isEnabled = false
-            btnBeMonitored.isEnabled = false
-            progressBar.visibility = android.view.View.VISIBLE
-
-            val codeRef = com.google.firebase.database.FirebaseDatabase.getInstance().getReference("access_codes").child(key)
-            codeRef.child("monitor_claimed").setValue(true).addOnSuccessListener {
-                prefs.edit().putString("ROLE", "MONITOR").putString("SESSION_KEY", key).apply()
-                val intent = Intent(this, DeviceListActivity::class.java)
-                intent.putExtra("SESSION_KEY", key)
-                startActivity(intent)
-                finish()
-            }.addOnFailureListener {
-                btnMonitor.isEnabled = true
-                btnBeMonitored.isEnabled = true
-                progressBar.visibility = android.view.View.GONE
-                Toast.makeText(this, "Code invalid or monitor role already claimed", Toast.LENGTH_LONG).show()
+        }
+        btnSend.setOnClickListener {
+            if (isRunning) {
+                orchestrator.cancelActiveRun()
+            } else {
+                val text = etPrompt.text.toString().trim()
+                if (text.isNotEmpty()) submitPrompt(text)
             }
         }
 
-        btnBeMonitored.setOnClickListener {
-            val key = etSessionKey.text.toString().trim()
-            if (key.isEmpty()) {
-                Toast.makeText(this, "Enter an access code", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
+        chipScreen.setOnCheckedChangeListener { _, checked ->
+            memory.saveConfig(memory.loadConfig().copy(autoReadScreen = checked))
+        }
+        chipVoice.setOnCheckedChangeListener { _, checked ->
+            memory.saveConfig(memory.loadConfig().copy(voiceOut = checked))
+        }
 
-            btnMonitor.isEnabled = false
-            btnBeMonitored.isEnabled = false
-            progressBar.visibility = android.view.View.VISIBLE
+        syncChips()
+        showWelcomeMessage()
+    }
 
-            val codeRef = com.google.firebase.database.FirebaseDatabase.getInstance().getReference("access_codes").child(key)
-            codeRef.runTransaction(object : com.google.firebase.database.Transaction.Handler {
-                override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
-                    if (currentData.value == null) {
-                        return com.google.firebase.database.Transaction.success(currentData) // Let the server re-run
-                    }
+    override fun onResume() {
+        super.onResume()
+        syncChips()
+    }
 
-                    val beMonitoredCount = currentData.child("be_monitored_count").getValue(Int::class.java) ?: 0
-                    val maxMonitoredAllowed = currentData.child("max_monitored_allowed").getValue(Int::class.java) ?: 1
+    override fun onDestroy() {
+        super.onDestroy()
+        tts?.shutdown()
+        pendingConfirmations.values.forEach { it.complete(false) }
+        pendingConfirmations.clear()
+    }
 
-                    if (beMonitoredCount >= maxMonitoredAllowed) {
-                        return com.google.firebase.database.Transaction.abort()
-                    }
+    private fun syncChips() {
+        val cfg = memory.loadConfig()
+        chipScreen.isChecked = cfg.autoReadScreen
+        chipVoice.isChecked = cfg.voiceOut
+    }
 
-                    currentData.child("be_monitored_count").value = beMonitoredCount + 1
-                    currentData.child("be_monitored_claimed").value = true // backward compat
-                    return com.google.firebase.database.Transaction.success(currentData)
-                }
+    private fun showWelcomeMessage() {
+        val cfg = memory.loadConfig()
+        val hint = if (!cfg.isConfigured()) {
+            "Jarvis v2 ready. Tap Config to paste your Google AI Studio API key (or switch to Azure / Worker), and Perms to enable Accessibility, Notifications, or Termux RUN_COMMAND."
+        } else {
+            "Jarvis v2 ready (${cfg.provider.label} · ${cfg.model}). Ask me to read/navigate your screen, open apps, check notifications, or run an approved Termux command."
+        }
+        adapter.addItem(TimelineItem.AssistantMessage("welcome", hint))
+    }
 
-                override fun onComplete(
-                    error: com.google.firebase.database.DatabaseError?,
-                    committed: Boolean,
-                    currentData: com.google.firebase.database.DataSnapshot?
-                ) {
-                    if (committed && currentData?.exists() == true) {
-                        var deviceId = prefs.getString("DEVICE_ID", null)
-                        if (deviceId == null) {
-                            deviceId = java.util.UUID.randomUUID().toString()
-                            prefs.edit().putString("DEVICE_ID", deviceId).apply()
-                        }
-                        prefs.edit().putString("ROLE", "BE_MONITORED").putString("SESSION_KEY", key).apply()
-                        val intent = Intent(this@MainActivity, BeMonitoredActivity::class.java)
-                        intent.putExtra("SESSION_KEY", key)
-                        startActivity(intent)
-                        finish()
-                    } else {
-                        btnMonitor.isEnabled = true
-                        btnBeMonitored.isEnabled = true
-                        progressBar.visibility = android.view.View.GONE
-                        Toast.makeText(this@MainActivity, "Code invalid or max monitored devices reached", Toast.LENGTH_LONG).show()
-                    }
-                }
-            })
+    private fun startVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jarvis...")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Speech recognition unavailable on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun submitPrompt(text: String) {
+        val attachShot = chipScreenshot.isChecked
+        chipScreenshot.isChecked = false
+        etPrompt.setText("")
+
+        lifecycleScope.launch(Dispatchers.Main) {
+            orchestrator.runTurn(text, attachScreenshot = attachShot)
+        }
+    }
+
+    private fun resolveConfirmation(cardId: String, approved: Boolean) {
+        val existing = confirmItems.remove(cardId)
+        if (existing != null) {
+            adapter.updateItem(existing.copy(resolved = true, approved = approved))
+        }
+        pendingConfirmations.remove(cardId)?.complete(approved)
+    }
+
+    private fun scrollToBottom() {
+        if (adapter.itemCount > 0) {
+            rvTimeline.smoothScrollToPosition(adapter.itemCount - 1)
+        }
+    }
+
+    // --- AgentListener ---
+
+    override fun onStatus(status: String, running: Boolean) {
+        runOnUiThread {
+            isRunning = running
+            tvStatus.text = status
+            btnSend.text = if (running) "Stop" else "Run"
+        }
+    }
+
+    override fun onAddItem(item: TimelineItem) {
+        runOnUiThread {
+            adapter.addItem(item)
+            scrollToBottom()
+        }
+    }
+
+    override fun onUpdateItem(item: TimelineItem) {
+        runOnUiThread {
+            adapter.updateItem(item)
+        }
+    }
+
+    override suspend fun onRequestConfirmation(cardId: String, request: ConfirmationRequest): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        pendingConfirmations[cardId] = deferred
+        val card = TimelineItem.ConfirmCard(cardId, request)
+        confirmItems[cardId] = card
+        runOnUiThread {
+            adapter.addItem(card)
+            scrollToBottom()
+        }
+        return try {
+            deferred.await()
+        } finally {
+            pendingConfirmations.remove(cardId)
+            confirmItems.remove(cardId)
+        }
+    }
+
+    override fun onSpeak(text: String) {
+        runOnUiThread {
+            tts?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, null, "jarvis_tts")
         }
     }
 }

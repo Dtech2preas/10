@@ -1,0 +1,151 @@
+package com.jonas.x24.agent
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.util.UUID
+
+/**
+ * Shared Jarvis v2 system prompt, tool schema, and resilient structured JSON parser
+ * used across Google Gemini API, Azure AI, and Cloudflare Worker providers.
+ */
+object AgentPrompt {
+
+    private const val TOOL_SCHEMA_DOC = """AVAILABLE TOOLS (return inside "tool_calls"):
+Screen perception & UI navigation:
+- read_screen {} -> Capture fresh indexed UI element list (#1, #2...) with bounds and IDs.
+- take_screenshot {} -> Request a one-shot screenshot for visual inspection on the next step.
+- tap_element {"id": number} -> PREFERRED. Tap an element from the latest screen list by #id.
+- tap_text {"text": string} -> Tap a visible button/label matching text.
+- tap_coords {"x": number, "y": number} -> Tap raw screen pixels if needed.
+- long_press {"id"?: number, "text"?: string, "x"?: number, "y"?: number}
+- input_text {"text": string, "id"?: number} -> Type into focused or specified input (never password fields).
+- press_enter {} -> Trigger IME Enter/Search/Send.
+- scroll {"direction": "UP"|"DOWN"|"LEFT"|"RIGHT"}
+- swipe {"direction": "UP"|"DOWN"|"LEFT"|"RIGHT"}
+- global_action {"action": "HOME"|"BACK"|"RECENTS"|"NOTIFICATIONS"|"QUICK_SETTINGS"|"LOCK_SCREEN"}
+
+Termux (user always approves every command on-device):
+- open_termux {} -> Bring Termux to the foreground.
+- run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Run a shell command via Termux RUN_COMMAND and receive stdout/stderr/exit_code.
+
+Apps & web:
+- open_app {"name": string}
+- list_apps {}
+- search_app {"app": "youtube"|"maps"|"play"|"web"|string, "query": string}
+- open_url {"url": string}
+
+Notifications (replies require user approval):
+- read_notifications {}
+- reply_notification {"index": number, "text": string}
+
+Device & utilities:
+- set_flashlight {"on": boolean}
+- set_volume {"action"?: "UP"|"DOWN"|"MAX"|"MUTE", "percent"?: number}
+- set_brightness {"action"?: "UP"|"DOWN"|"MAX"|"MIN", "percent"?: number}
+- toggle_dnd {"on": boolean}
+- toggle_rotate {"on": boolean}
+- open_settings {"panel": "wifi"|"bluetooth"|"mobile_data"|"display"|"sound"|"accessibility"|"notifications"|"dnd"|"write_settings"|"apps"|"battery"|"location"|"main"}
+- media_control {"action": "PLAY_PAUSE"|"NEXT"|"PREVIOUS"|"STOP"}
+- set_alarm {"hour": number, "minute": number, "message"?: string}
+- set_timer {"seconds": number, "message"?: string}
+- create_calendar_event {"title": string, "description"?: string}
+- open_camera {}
+- clipboard_get {}
+- clipboard_set {"text": string}
+- make_call {"number": string} (user approval required)
+- send_sms {"to": string, "message": string} (user approval required)
+- get_device_status {}
+- get_location {}
+- remember_note {"note": string} -> Save a helpful user preference or app layout tip locally.
+- wait {"seconds": number}"""
+
+    fun buildSystemPrompt(
+        screenContext: String,
+        deviceStatus: String,
+        memoryNotes: String
+    ): String {
+        return """You are Jarvis (x24 v2), a sharp, helpful, transparent personal AI assistant running directly on the user's Android phone.
+
+BEHAVIOR:
+- Respond ONLY with a valid JSON object matching this exact schema (no markdown fences, no extra text):
+  {"reply": "short human response", "tool_calls": [{"name": "tool_name", "args": {...}}], "done": boolean}
+- Set "done": false when returning tool_calls whose results you need to inspect on the next step.
+- Set "done": true and "tool_calls": [] once the task is complete or you only need to answer/ask the user.
+- Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
+- If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
+- Keep "reply" concise and natural (good for reading aloud and token-efficient).
+- For Termux tasks, run clean, minimal, non-destructive shell commands and inspect exit_code/stdout/stderr on the next step.
+- If a user denies a confirmation card, respect the decision and do not retry it unless asked again.
+
+$TOOL_SCHEMA_DOC
+
+DEVICE_STATUS:
+${deviceStatus.ifBlank { "(unavailable)" }}
+
+MEMORY_NOTES:
+${memoryNotes.ifBlank { "(none yet)" }}
+
+CURRENT_SCREEN_CONTEXT:
+${screenContext.ifBlank { "(unavailable)" }}"""
+    }
+
+    fun extractStructuredJson(rawText: String): AgentApiResponse {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            return AgentApiResponse("", emptyList(), true)
+        }
+
+        fun tryParse(candidate: String): AgentApiResponse? {
+            return try {
+                val obj = JsonParser.parseString(candidate).asJsonObject
+                val reply = if (obj.has("reply") && !obj.get("reply").isJsonNull) {
+                    obj.get("reply").asString.trim()
+                } else ""
+                val calls = parseToolCalls(obj.get("tool_calls")?.takeIf { it.isJsonArray }?.asJsonArray)
+                val done = if (obj.has("done") && !obj.get("done").isJsonNull) {
+                    obj.get("done").asBoolean
+                } else {
+                    calls.isEmpty()
+                }
+                AgentApiResponse(reply = reply, toolCalls = calls, done = done)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        tryParse(trimmed)?.let { return it }
+
+        val fenced = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(trimmed)
+        if (fenced != null) {
+            tryParse(fenced.groupValues[1].trim())?.let { return it }
+        }
+
+        val first = trimmed.indexOf('{')
+        val last = trimmed.lastIndexOf('}')
+        if (first >= 0 && last > first) {
+            tryParse(trimmed.substring(first, last + 1))?.let { return it }
+        }
+
+        return AgentApiResponse(reply = trimmed, toolCalls = emptyList(), done = true)
+    }
+
+    private fun parseToolCalls(arr: JsonArray?): List<ToolCall> {
+        if (arr == null) return emptyList()
+        val calls = mutableListOf<ToolCall>()
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val obj = el.asJsonObject
+            val name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString ?: UUID.randomUUID().toString()
+            val args = if (obj.has("args") && obj.get("args").isJsonObject) {
+                obj.getAsJsonObject("args")
+            } else {
+                JsonObject()
+            }
+            calls.add(ToolCall(id, name, args))
+        }
+        return calls
+    }
+}

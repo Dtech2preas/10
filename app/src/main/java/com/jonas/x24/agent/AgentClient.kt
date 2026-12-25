@@ -1,0 +1,348 @@
+package com.jonas.x24.agent
+
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * Direct AI provider client supporting:
+ *   1. Google AI Studio (Gemini API) — default, native vision & JSON mode
+ *   2. Azure AI / Azure OpenAI       — direct chat completions endpoint
+ *   3. Cloudflare Worker (worker.js) — optional proxy/Workers AI backend
+ */
+class AgentClient {
+
+    private val gson = Gson()
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun step(
+        config: AgentConfig,
+        history: JsonArray,
+        screenSummary: String,
+        deviceSummary: String,
+        memoryNotes: String,
+        screenshotBase64: String?
+    ): AgentApiResponse = withContext(Dispatchers.IO) {
+        when (config.provider) {
+            AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
+            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
+            AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, screenshotBase64)
+        }
+    }
+
+    // --- Google AI Studio (Gemini Developer API) ---
+
+    private fun callGemini(
+        config: AgentConfig,
+        history: JsonArray,
+        screenSummary: String,
+        deviceSummary: String,
+        memoryNotes: String,
+        screenshotBase64: String?
+    ): AgentApiResponse {
+        val apiKey = config.apiKey.trim()
+        if (apiKey.isEmpty()) {
+            return AgentApiResponse(
+                reply = "Add your Google AI Studio API key in Jarvis → Config first.",
+                toolCalls = emptyList(),
+                done = true,
+                rawError = "Missing Gemini API key"
+            )
+        }
+
+        val model = config.model.trim().ifEmpty { LocalMemoryStore.DEFAULT_GEMINI_MODEL }
+            .removePrefix("models/")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes)
+
+        val contents = JsonArray()
+        for (el in history) {
+            if (!el.isJsonObject) continue
+            val msg = el.asJsonObject
+            val role = if (msg.get("role")?.asString == "assistant") "model" else "user"
+            val text = msg.get("content")?.asString.orEmpty()
+            if (text.isBlank()) continue
+            contents.add(JsonObject().apply {
+                addProperty("role", role)
+                add("parts", JsonArray().apply {
+                    add(JsonObject().apply { addProperty("text", text) })
+                })
+            })
+        }
+
+        // Attach screenshot inline to the latest user turn when present
+        if (!screenshotBase64.isNullOrBlank()) {
+            val cleanB64 = screenshotBase64.replace(Regex("^data:image/\\w+;base64,"), "")
+            val imagePart = JsonObject().apply {
+                add("inline_data", JsonObject().apply {
+                    addProperty("mime_type", "image/jpeg")
+                    addProperty("data", cleanB64)
+                })
+            }
+            if (contents.size() > 0 && contents.get(contents.size() - 1).asJsonObject.get("role").asString == "user") {
+                contents.get(contents.size() - 1).asJsonObject.getAsJsonArray("parts").add(imagePart)
+            } else {
+                contents.add(JsonObject().apply {
+                    addProperty("role", "user")
+                    add("parts", JsonArray().apply {
+                        add(JsonObject().apply { addProperty("text", "Analyze this screenshot.") })
+                        add(imagePart)
+                    })
+                })
+            }
+        }
+
+        val payload = JsonObject().apply {
+            add("systemInstruction", JsonObject().apply {
+                add("parts", JsonArray().apply {
+                    add(JsonObject().apply { addProperty("text", systemPrompt) })
+                })
+            })
+            add("contents", contents)
+            add("generationConfig", JsonObject().apply {
+                addProperty("responseMimeType", "application/json")
+                addProperty("temperature", 0.2)
+                addProperty("maxOutputTokens", 1024)
+            })
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .post(gson.toJson(payload).toRequestBody(jsonMedia))
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = extractApiError(body) ?: body.take(220)
+                    return AgentApiResponse(
+                        reply = "Gemini API HTTP ${resp.code}: $errMsg",
+                        toolCalls = emptyList(),
+                        done = true,
+                        rawError = body
+                    )
+                }
+                parseGeminiResponse(body)
+            }
+        } catch (e: Exception) {
+            AgentApiResponse("Could not reach Gemini API: ${e.message}", emptyList(), true, e.message)
+        }
+    }
+
+    private fun parseGeminiResponse(rawBody: String): AgentApiResponse {
+        return try {
+            val root = JsonParser.parseString(rawBody).asJsonObject
+            if (root.has("error")) {
+                val msg = extractApiError(rawBody) ?: "Unknown Gemini error"
+                return AgentApiResponse("Gemini error: $msg", emptyList(), true, rawBody)
+            }
+            val candidates = root.getAsJsonArray("candidates")
+            if (candidates == null || candidates.size() == 0) {
+                return AgentApiResponse("Gemini returned no response candidates.", emptyList(), true, rawBody)
+            }
+            val cand = candidates.get(0).asJsonObject
+            val parts = cand.getAsJsonObject("content")?.getAsJsonArray("parts")
+            val text = buildString {
+                if (parts != null) {
+                    for (p in parts) {
+                        val obj = p.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                        val t = obj.get("text")?.takeIf { !it.isJsonNull }?.asString
+                        if (!t.isNullOrEmpty()) append(t)
+                    }
+                }
+            }
+            if (text.isBlank()) {
+                val reason = cand.get("finishReason")?.asString ?: "empty"
+                return AgentApiResponse("Gemini returned empty text ($reason).", emptyList(), true, rawBody)
+            }
+            AgentPrompt.extractStructuredJson(text)
+        } catch (e: Exception) {
+            AgentApiResponse("Failed to parse Gemini response: ${e.message}", emptyList(), true, rawBody)
+        }
+    }
+
+    // --- Azure AI / Azure OpenAI ---
+
+    private fun callAzure(
+        config: AgentConfig,
+        history: JsonArray,
+        screenSummary: String,
+        deviceSummary: String,
+        memoryNotes: String,
+        screenshotBase64: String?
+    ): AgentApiResponse {
+        val rawEndpoint = config.workerUrl.trim().trimEnd('/')
+        val apiKey = config.apiKey.trim()
+        if (rawEndpoint.isEmpty() || apiKey.isEmpty()) {
+            return AgentApiResponse(
+                reply = "Set both Azure Endpoint URL and API key in Jarvis → Config first.",
+                toolCalls = emptyList(),
+                done = true,
+                rawError = "Missing Azure config"
+            )
+        }
+
+        val model = config.model.trim().ifEmpty { LocalMemoryStore.DEFAULT_AZURE_MODEL }
+        val url = when {
+            rawEndpoint.contains("/chat/completions") -> rawEndpoint
+            rawEndpoint.contains("openai.azure.com") ->
+                "$rawEndpoint/openai/deployments/$model/chat/completions?api-version=2024-10-21"
+            else -> "$rawEndpoint/models/chat/completions?api-version=2024-05-01-preview"
+        }
+
+        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes)
+        val messages = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("role", "system")
+                addProperty("content", systemPrompt)
+            })
+        }
+
+        for (i in 0 until history.size()) {
+            val msg = history.get(i).takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val role = msg.get("role")?.asString ?: "user"
+            val text = msg.get("content")?.asString.orEmpty()
+            val isLastUser = !screenshotBase64.isNullOrBlank() && i == history.size() - 1 && role == "user"
+            if (isLastUser) {
+                val cleanB64 = screenshotBase64!!.replace(Regex("^data:image/\\w+;base64,"), "")
+                messages.add(JsonObject().apply {
+                    addProperty("role", "user")
+                    add("content", JsonArray().apply {
+                        add(JsonObject().apply {
+                            addProperty("type", "text")
+                            addProperty("text", text)
+                        })
+                        add(JsonObject().apply {
+                            addProperty("type", "image_url")
+                            add("image_url", JsonObject().apply {
+                                addProperty("url", "data:image/jpeg;base64,$cleanB64")
+                            })
+                        })
+                    })
+                })
+            } else {
+                messages.add(JsonObject().apply {
+                    addProperty("role", role)
+                    addProperty("content", text)
+                })
+            }
+        }
+
+        val payload = JsonObject().apply {
+            if (!url.contains("/deployments/")) {
+                addProperty("model", model)
+            }
+            add("messages", messages)
+            addProperty("temperature", 0.2)
+            addProperty("max_tokens", 1024)
+            add("response_format", JsonObject().apply { addProperty("type", "json_object") })
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .header("api-key", apiKey)
+            .post(gson.toJson(payload).toRequestBody(jsonMedia))
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errMsg = extractApiError(body) ?: body.take(220)
+                    return AgentApiResponse("Azure AI HTTP ${resp.code}: $errMsg", emptyList(), true, body)
+                }
+                val root = JsonParser.parseString(body).asJsonObject
+                val content = root.getAsJsonArray("choices")
+                    ?.get(0)?.asJsonObject
+                    ?.getAsJsonObject("message")
+                    ?.get("content")?.asString.orEmpty()
+                AgentPrompt.extractStructuredJson(content)
+            }
+        } catch (e: Exception) {
+            AgentApiResponse("Could not reach Azure AI: ${e.message}", emptyList(), true, e.message)
+        }
+    }
+
+    // --- Cloudflare Worker (optional proxy/Workers AI) ---
+
+    private fun callWorker(
+        config: AgentConfig,
+        history: JsonArray,
+        screenSummary: String,
+        deviceSummary: String,
+        memoryNotes: String,
+        screenshotBase64: String?
+    ): AgentApiResponse {
+        val baseUrl = config.workerUrl.trim().trimEnd('/')
+        if (baseUrl.isEmpty()) {
+            return AgentApiResponse(
+                reply = "Set your Cloudflare Worker URL in Jarvis → Config first.",
+                toolCalls = emptyList(),
+                done = true,
+                rawError = "Missing Worker URL"
+            )
+        }
+
+        val payload = JsonObject().apply {
+            addProperty("model", if (screenshotBase64 != null) config.visionModel else config.model)
+            add("messages", history)
+            addProperty("screen_context", screenSummary)
+            addProperty("device_status", deviceSummary)
+            addProperty("memory", memoryNotes)
+            if (screenshotBase64 != null) {
+                addProperty("screenshot_base64", screenshotBase64)
+            }
+        }
+
+        val endpoint = if (baseUrl.endsWith("/v1/agent")) baseUrl else "$baseUrl/v1/agent"
+        val reqBuilder = Request.Builder()
+            .url(endpoint)
+            .post(gson.toJson(payload).toRequestBody(jsonMedia))
+        if (config.apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
+        }
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return AgentApiResponse(
+                        reply = "Worker returned HTTP ${resp.code}: ${body.take(200)}",
+                        toolCalls = emptyList(),
+                        done = true,
+                        rawError = body
+                    )
+                }
+                AgentPrompt.extractStructuredJson(body)
+            }
+        } catch (e: Exception) {
+            AgentApiResponse("Could not reach Worker: ${e.message}", emptyList(), true, e.message)
+        }
+    }
+
+    private fun extractApiError(body: String): String? {
+        return try {
+            val root = JsonParser.parseString(body).asJsonObject
+            root.getAsJsonObject("error")?.get("message")?.asString
+                ?: root.get("error")?.asString
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
