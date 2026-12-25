@@ -36,6 +36,25 @@ import java.util.Locale
  */
 class CommandManager(private val context: Context) {
 
+    @Volatile private var cachedApps: List<Pair<String, String>> = emptyList()
+    @Volatile private var appsCachedAt: Long = 0L
+
+    private fun getLaunchableApps(): List<Pair<String, String>> {
+        val now = System.currentTimeMillis()
+        if (cachedApps.isNotEmpty() && (now - appsCachedAt) < 5 * 60 * 1000L) {
+            return cachedApps
+        }
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        cachedApps = apps
+        appsCachedAt = now
+        return apps
+    }
+
     fun getDeviceStatusSummary(): String {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val battery = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
@@ -167,12 +186,7 @@ class CommandManager(private val context: Context) {
     }
 
     fun listLaunchableApps(): String {
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(mainIntent, 0)
-            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-            .distinctBy { it.second }
-            .sortedBy { it.first.lowercase() }
+        val apps = getLaunchableApps()
         return if (apps.isEmpty()) "No launchable apps found."
         else apps.take(80).joinToString("\n") { (label, pkg) -> "$label ($pkg)" }
     }
@@ -181,9 +195,7 @@ class CommandManager(private val context: Context) {
         val query = appName.trim()
         if (query.isEmpty()) return false to "Empty app name."
         val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val candidates = pm.queryIntentActivities(mainIntent, 0)
-            .map { Triple(it.loadLabel(pm).toString(), it.activityInfo.packageName, it) }
+        val candidates = getLaunchableApps()
 
         val exact = candidates.firstOrNull {
             it.first.equals(query, ignoreCase = true) || it.second.equals(query, ignoreCase = true)

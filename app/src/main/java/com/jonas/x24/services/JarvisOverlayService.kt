@@ -180,6 +180,7 @@ class JarvisOverlayService : Service(), AgentListener {
         speech?.destroy()
         removeViews()
         isActive = false
+        activeInstance = null
         DiagnosticLog.log("OVERLAY", "Floating bubble stopped")
     }
 
@@ -196,6 +197,7 @@ class JarvisOverlayService : Service(), AgentListener {
 
     private fun createBubble() {
         isActive = true
+        activeInstance = this
         val orb = TextView(this).apply {
             text = "J"
             gravity = Gravity.CENTER
@@ -575,6 +577,18 @@ class JarvisOverlayService : Service(), AgentListener {
 
         @Volatile
         var isActive: Boolean = false
+
+        @Volatile
+        private var activeInstance: JarvisOverlayService? = null
+
+        fun setTempHidden(hidden: Boolean) {
+            val inst = activeInstance ?: return
+            inst.handler.post {
+                val vis = if (hidden) View.INVISIBLE else View.VISIBLE
+                if (inst.isCardOpen) inst.cardView?.visibility = vis
+                inst.bubbleView?.visibility = vis
+            }
+        }
 
         fun start(context: Context, openAndListen: Boolean = false) {
             val intent = Intent(context, JarvisOverlayService::class.java).apply {

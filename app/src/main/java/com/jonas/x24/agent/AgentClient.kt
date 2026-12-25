@@ -131,7 +131,7 @@ class AgentClient(private val context: Context? = null) {
             add("generationConfig", JsonObject().apply {
                 addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
-                addProperty("maxOutputTokens", 1024)
+                addProperty("maxOutputTokens", 4096)
             })
         }
 
@@ -179,20 +179,36 @@ class AgentClient(private val context: Context? = null) {
             }
             val cand = candidates.get(0).asJsonObject
             val parts = cand.getAsJsonObject("content")?.getAsJsonArray("parts")
+            val nativeCalls = mutableListOf<ToolCall>()
             val text = buildString {
                 if (parts != null) {
                     for (p in parts) {
                         val obj = p.takeIf { it.isJsonObject }?.asJsonObject ?: continue
                         val t = obj.get("text")?.takeIf { !it.isJsonNull }?.asString
                         if (!t.isNullOrEmpty()) append(t)
+                        if (obj.has("functionCall") && obj.get("functionCall").isJsonObject) {
+                            val fc = obj.getAsJsonObject("functionCall")
+                            val fnName = fc.get("name")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+                            if (fnName.isNotEmpty()) {
+                                val fnArgs = fc.get("args")?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+                                nativeCalls.add(ToolCall(java.util.UUID.randomUUID().toString(), fnName, fnArgs))
+                            }
+                        }
                     }
                 }
+            }
+            if (nativeCalls.isNotEmpty() && text.isBlank()) {
+                return AgentApiResponse(reply = "", toolCalls = nativeCalls, done = false)
             }
             if (text.isBlank()) {
                 val reason = cand.get("finishReason")?.asString ?: "empty"
                 return AgentApiResponse("Gemini returned empty text ($reason).", emptyList(), true, rawBody)
             }
-            AgentPrompt.extractStructuredJson(text)
+            val parsed = AgentPrompt.extractStructuredJson(text)
+            if (nativeCalls.isNotEmpty() && parsed.toolCalls.isEmpty()) {
+                return parsed.copy(toolCalls = nativeCalls, done = false)
+            }
+            parsed
         } catch (e: Exception) {
             AgentApiResponse("Failed to parse Gemini response: ${e.message}", emptyList(), true, rawBody)
         }

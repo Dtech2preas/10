@@ -38,7 +38,16 @@ class ToolRegistry(
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
-                    val b64 = access.takeScreenshotBase64()
+                    val hideOverlay = com.jonas.x24.services.JarvisOverlayService.isActive
+                    if (hideOverlay) {
+                        com.jonas.x24.services.JarvisOverlayService.setTempHidden(true)
+                        delay(180)
+                    }
+                    val b64 = try {
+                        access.takeScreenshotBase64()
+                    } finally {
+                        if (hideOverlay) com.jonas.x24.services.JarvisOverlayService.setTempHidden(false)
+                    }
                     if (b64 != null) {
                         ToolResult(call.id, call.name, true, "Captured current screen image for analysis.", b64)
                     } else {
@@ -189,7 +198,20 @@ class ToolRegistry(
             // --- Apps & Web ---
             "open_app" -> {
                 val (ok, msg) = commands.launchApp(call.getString("name"))
-                if (ok) delay(1500)
+                if (ok) {
+                    // Wait until foreground window actually switches away from Jarvis/SystemUI (max 2.6s)
+                    val targetPkg = Regex("\\(([^)]+)\\)").find(msg)?.groupValues?.get(1).orEmpty()
+                    val deadline = System.currentTimeMillis() + 2600L
+                    delay(600)
+                    while (access != null && System.currentTimeMillis() < deadline) {
+                        val cur = access.getCurrentPackageName()
+                        if (cur == targetPkg || (cur.isNotBlank() && cur != context.packageName && cur != "com.android.systemui")) {
+                            break
+                        }
+                        delay(200)
+                    }
+                    delay(400)
+                }
                 ToolResult(call.id, call.name, ok, msg)
             }
 

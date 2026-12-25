@@ -39,8 +39,9 @@ class VoiceEngine(private val context: Context) {
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
     private var androidTts: TextToSpeech? = null
@@ -167,6 +168,7 @@ class VoiceEngine(private val context: Context) {
                 for (i in sentences.indices) {
                     if (!isActive) break
                     val (pcmData, err) = currentFetch.await()
+                    if (!isActive) break
                     val nextFetch = if (i + 1 < sentences.size && isActive) {
                         async(Dispatchers.IO) { fetchGeminiPcm(sentences[i + 1], config) }
                     } else null

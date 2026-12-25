@@ -76,9 +76,33 @@ class x24AccessibilityService : AccessibilityService() {
 
     fun getLastSnapshot(): ScreenSnapshot? = lastSnapshot
 
+    /**
+     * Returns the topmost real application window, skipping Jarvis's own Floating Bubble
+     * overlay and System UI so read_screen / tap_element target the app underneath.
+     */
+    private fun getTargetRoot(): AccessibilityNodeInfo? {
+        try {
+            val allWindows = windows
+            if (!allWindows.isNullOrEmpty()) {
+                val sorted = allWindows
+                    .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                    .sortedByDescending { it.layer }
+                for (w in sorted) {
+                    val r = try { w.root } catch (_: Exception) { null } ?: continue
+                    val pkg = r.packageName?.toString().orEmpty()
+                    if (pkg.isNotBlank() && pkg != packageName && pkg != "com.android.systemui") {
+                        return r
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return try { rootInActiveWindow } catch (_: Exception) { null }
+    }
+
     fun captureSnapshot(maxNodes: Int = 140): ScreenSnapshot {
         val metrics = resources.displayMetrics
-        val root = rootInActiveWindow
+        val root = getTargetRoot()
         val pkg = root?.packageName?.toString() ?: lastPackageName.ifBlank { "unknown" }
         val appLabel = resolveAppLabel(pkg)
 
@@ -274,7 +298,7 @@ class x24AccessibilityService : AccessibilityService() {
 
     fun getCurrentPackageName(): String {
         return try {
-            rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+            getTargetRoot()?.packageName?.toString()?.takeIf { it.isNotBlank() }
                 ?: lastPackageName
         } catch (_: Exception) {
             lastPackageName
@@ -296,7 +320,7 @@ class x24AccessibilityService : AccessibilityService() {
         lastSnapshot?.elements?.firstOrNull { it.id == id }
 
     fun tapByViewId(simpleOrFullViewId: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetRoot() ?: return false
         val target = simpleOrFullViewId.trim()
         if (target.isEmpty()) return false
         val pkg = root.packageName?.toString().orEmpty()
@@ -391,7 +415,7 @@ class x24AccessibilityService : AccessibilityService() {
     }
 
     fun clickNodeByText(targetText: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetRoot() ?: return false
         val nodes = root.findAccessibilityNodeInfosByText(targetText)
         if (!nodes.isNullOrEmpty()) {
             for (node in nodes) {
@@ -402,7 +426,7 @@ class x24AccessibilityService : AccessibilityService() {
     }
 
     fun longClickText(targetText: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetRoot() ?: return false
         val nodes = root.findAccessibilityNodeInfosByText(targetText)
         if (!nodes.isNullOrEmpty()) {
             for (node in nodes) {
@@ -461,7 +485,7 @@ class x24AccessibilityService : AccessibilityService() {
             try { Thread.sleep(220) } catch (_: Exception) {}
         }
 
-        val root = rootInActiveWindow ?: return false to "No active window to type into."
+        val root = getTargetRoot() ?: return false to "No active window to type into."
         var node: AccessibilityNodeInfo? = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (node == null || !node.isEditable) {
             node = findFirstEditableNode(root)
@@ -495,7 +519,7 @@ class x24AccessibilityService : AccessibilityService() {
     }
 
     fun pressEnterOrSubmit(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = getTargetRoot() ?: return false
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focus != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val ok = focus.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)

@@ -152,6 +152,26 @@ ${screenContext.ifBlank { "(unavailable)" }}"""
             tryParse(trimmed.substring(first, last + 1))?.let { return it }
         }
 
+        // Salvage "reply" from slightly truncated JSON so raw braces never leak into chat or TTS
+        if (trimmed.contains("\"reply\"")) {
+            val m = Regex("\"reply\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(trimmed)
+            if (m != null) {
+                val clean = m.groupValues[1]
+                    .replace("\\n", "\n")
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+                    .trim()
+                if (clean.isNotEmpty()) {
+                    return AgentApiResponse(
+                        reply = clean,
+                        toolCalls = emptyList(),
+                        done = true,
+                        expectReply = clean.endsWith("?")
+                    )
+                }
+            }
+        }
+
         return AgentApiResponse(reply = trimmed, toolCalls = emptyList(), done = true)
     }
 
