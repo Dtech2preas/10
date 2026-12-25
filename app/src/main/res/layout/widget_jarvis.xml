@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:padding="12dp"
+    android:background="@color/surface_dark">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:id="@+id/tvWidgetTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Jarvis · Ready"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="@color/accent_cyan" />
+
+        <TextView
+            android:id="@+id/tvWidgetLast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Tap Mic to speak from home screen"
+            android:textSize="11sp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textColor="@color/text_primary" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnWidgetMic"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:text="Mic"
+        android:textSize="12sp"
+        android:textColor="@color/bg_dark"
+        android:backgroundTint="@color/accent_cyan" />
+
+</LinearLayout>

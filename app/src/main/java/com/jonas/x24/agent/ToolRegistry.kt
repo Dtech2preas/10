@@ -18,6 +18,7 @@ class ToolRegistry(
     private val memory: LocalMemoryStore,
     private val appMemory: AppMemoryStore
 ) {
+    private val routines = RoutinesManager(context)
 
     suspend fun execute(call: ToolCall): ToolResult {
         val access = x24AccessibilityService.instance
@@ -212,7 +213,7 @@ class ToolRegistry(
                 if (svc == null) {
                     ToolResult(call.id, call.name, false, "Notification access is off. Enable it in Jarvis -> Permissions.")
                 } else {
-                    val active = svc.getActiveEntries()
+                    val active = svc.getActiveEntries(memory.loadConfig().ignoredNotifPackages)
                     if (active.isNotEmpty()) {
                         val text = active.joinToString("\n") { e ->
                             "#${e.index} [${e.packageName}] ${e.title}: ${e.text}${if (e.canReply) " (replyable)" else ""}"
@@ -392,6 +393,7 @@ class ToolRegistry(
                         ToolResult(call.id, call.name, false, "No learned control '$action' for '$appOrPkg'. Call read_screen and save it with remember_app_control.")
                     } else {
                         val (layout, ctrl) = found
+                        val sigBefore = access.getScreenSignature()
                         val methodUsed = when {
                             ctrl.viewId.isNotBlank() && access.tapByViewId(ctrl.viewId) -> "viewId (${ctrl.viewId})"
                             ctrl.label.isNotBlank() && access.clickNodeByText(ctrl.label) -> "label (\"${ctrl.label}\")"
@@ -400,9 +402,16 @@ class ToolRegistry(
                             else -> null
                         }
                         if (methodUsed != null) {
-                            appMemory.recordResult(layout.packageName, ctrl.action, true)
-                            delay(550)
-                            ToolResult(call.id, call.name, true, "Fast-tapped '${ctrl.action}' in ${layout.appLabel} via $methodUsed.")
+                            delay(650)
+                            val sigAfter = access.getScreenSignature()
+                            val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
+                            appMemory.recordResult(layout.packageName, ctrl.action, changed)
+                            val note = if (changed) {
+                                "Fast-tapped '${ctrl.action}' in ${layout.appLabel} via $methodUsed (screen updated)."
+                            } else {
+                                "Fast-tapped '${ctrl.action}' via $methodUsed, but screen did not visibly change — call read_screen to verify."
+                            }
+                            ToolResult(call.id, call.name, changed, note)
                         } else {
                             appMemory.recordResult(layout.packageName, ctrl.action, false)
                             ToolResult(call.id, call.name, false, "Learned control '${ctrl.action}' did not match current screen. Call read_screen to refresh it.")
@@ -420,6 +429,112 @@ class ToolRegistry(
                     .ifBlank { access?.getCurrentPackageName().orEmpty() }
                 val ok = appMemory.forgetControl(appOrPkg, call.getString("action"))
                 ToolResult(call.id, call.name, ok, if (ok) "Removed learned control." else "Learned control not found.")
+            }
+
+            // --- Multi-Step App Flow Macros (0-token replay) ---
+            "save_app_flow" -> {
+                val (ok, msg) = appMemory.saveFlow(
+                    call.getString("name"),
+                    call.getString("app", access?.getCurrentPackageName().orEmpty()),
+                    call.getString("steps_json")
+                )
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "list_app_flows" -> ToolResult(call.id, call.name, true, appMemory.formatFlowsList())
+
+            "run_app_flow" -> {
+                val name = call.getString("name")
+                val query = call.getString("query")
+                val flow = appMemory.findFlow(name)
+                if (flow == null) {
+                    ToolResult(call.id, call.name, false, "Flow '$name' not found. Use list_app_flows or save_app_flow.")
+                } else {
+                    val out = StringBuilder()
+                    var allOk = true
+                    for ((idx, step) in flow.steps.withIndex()) {
+                        // Substitute {query} safely
+                        val replacedArgs = if (query.isNotBlank()) step.argsJson.replace("{query}", query.replace("\"", "\\\"")) else step.argsJson
+                        val argsObj = try { com.google.gson.JsonParser.parseString(replacedArgs).asJsonObject } catch (_: Exception) { com.google.gson.JsonObject() }
+                        val subRes = execute(ToolCall("flow_${idx}", step.tool, argsObj))
+                        out.append("${idx + 1}. ${step.tool}: ${if (subRes.ok) "OK" else "ERR"} (${subRes.output.take(120)})\n")
+                        if (!subRes.ok) { allOk = false; break }
+                    }
+                    if (allOk) appMemory.incrementFlowUse(flow.name)
+                    ToolResult(call.id, call.name, allOk, out.toString().trim())
+                }
+            }
+
+            // --- Local Routines / Scenes (0 tokens) ---
+            "list_routines" -> ToolResult(call.id, call.name, true, routines.formatList())
+
+            "save_routine" -> {
+                val (ok, msg) = routines.saveRoutine(
+                    call.getString("name"),
+                    call.getString("description"),
+                    call.getString("steps_json")
+                )
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "run_routine" -> {
+                val name = call.getString("name")
+                val scene = routines.findRoutine(name)
+                if (scene == null) {
+                    ToolResult(call.id, call.name, false, "Routine '$name' not found. Available:\n${routines.formatList()}")
+                } else {
+                    val out = StringBuilder()
+                    var allOk = true
+                    for ((idx, st) in scene.steps.withIndex()) {
+                        // Block arbitrary shell steps from silently running inside a routine
+                        if (st.tool == "run_termux" || st.tool == "send_sms" || st.tool == "make_call") {
+                            out.append("${idx + 1}. ${st.tool}: skipped (requires direct confirmation)\n")
+                            continue
+                        }
+                        val subRes = execute(routines.stepToToolCall(st, idx))
+                        out.append("${idx + 1}. ${st.tool}: ${if (subRes.ok) "OK" else "ERR"} (${subRes.output.take(100)})\n")
+                        if (!subRes.ok) allOk = false
+                    }
+                    ToolResult(call.id, call.name, allOk, "Routine '${scene.name}':\n${out.toString().trim()}")
+                }
+            }
+
+            // --- Real AlarmManager Reminders ---
+            "set_reminder" -> {
+                val msg = call.getString("message")
+                val atTime = call.getString("at_time")
+                val mins = call.getInt("minutes", -1)
+                val (ok, res) = if (atTime.isNotBlank()) {
+                    ReminderScheduler.scheduleAtTime(context, atTime, msg)
+                } else {
+                    ReminderScheduler.scheduleInMinutes(context, if (mins > 0) mins else 10, msg)
+                }
+                ToolResult(call.id, call.name, ok, res)
+            }
+
+            "list_reminders" -> ToolResult(call.id, call.name, true, ReminderScheduler.listFormatted(context))
+
+            "cancel_reminder" -> {
+                val (ok, res) = ReminderScheduler.cancel(context, call.getString("id"))
+                ToolResult(call.id, call.name, ok, res)
+            }
+
+            // --- Named Termux Workflows ---
+            "save_termux_workflow" -> {
+                val ok = memory.saveTermuxWorkflow(call.getString("name"), call.getString("command"))
+                ToolResult(call.id, call.name, ok, if (ok) "Saved Termux workflow '${call.getString("name")}'." else "Invalid workflow name or command.")
+            }
+
+            "list_termux_workflows" -> ToolResult(call.id, call.name, true, memory.formatTermuxWorkflows())
+
+            "run_termux_workflow" -> {
+                val name = call.getString("name").trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                val cmd = memory.getTermuxWorkflows()[name]
+                if (cmd.isNullOrBlank()) {
+                    ToolResult(call.id, call.name, false, "Termux workflow '$name' not found.\n${memory.formatTermuxWorkflows()}")
+                } else {
+                    termux.runCommand(call.id, cmd)
+                }
             }
 
             "wait" -> {

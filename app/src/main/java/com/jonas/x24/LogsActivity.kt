@@ -66,9 +66,11 @@ class LogsActivity : AppCompatActivity() {
         val unrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
         val accessOn = x24AccessibilityService.instance != null
         val notifOn = x24NotificationService.instance != null
+        val meter = com.jonas.x24.agent.TokenTracker.formatSummary(this)
         return buildString {
             append("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})\n")
             append("Provider: ${cfg.provider.id} | Model: ${cfg.model}\n")
+            append("Usage: $meter\n")
             append("Voice: ${if (cfg.voiceOut) "ON" else "OFF"} | TTS: ${cfg.ttsEngine.id} (${cfg.ttsVoice})\n")
             append("Accessibility: ${if (accessOn) "ON" else "OFF"} | Battery Unrestricted: ${if (unrestricted) "YES" else "NO"} | Notifs: ${if (notifOn) "ON" else "OFF"}\n")
             append("Learned Layouts: $apps apps / $ctrls buttons\n")

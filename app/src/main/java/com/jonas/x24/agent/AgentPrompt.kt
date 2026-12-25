@@ -62,6 +62,11 @@ Device & utilities:
 - tap_learned_control {"action": string, "app"?: string} -> FAST PATH! Tap a previously learned control by viewId, label, or normalized screen position. Prefer this over read_screen when the button is in APP_LAYOUT_MEMORY.
 - get_app_memory {"app"?: string} -> View saved app layouts.
 - forget_app_control {"action": string, "app"?: string} -> Remove a stale learned button.
+- save_app_flow {"name": string, "app"?: string, "steps_json": string} -> Save a reusable multi-step macro (JSON array of {"tool","args"}, supports {query} placeholder) for 0-token replay.
+- list_app_flows {} / run_app_flow {"name": string, "query"?: string} -> List or replay a saved multi-step app flow macro.
+- list_routines {} / save_routine {"name": string, "description"?: string, "steps_json": string} / run_routine {"name": string} -> Run local zero-token scenes (e.g. study_mode, night_mode, morning_reset).
+- set_reminder {"message": string, "minutes"?: number, "at_time"?: "HH:MM"} / list_reminders {} / cancel_reminder {"id": string} -> Real scheduled reminders.
+- save_termux_workflow {"name": string, "command": string} / list_termux_workflows {} / run_termux_workflow {"name": string} -> Named Termux scripts (user confirms before running).
 - wait {"seconds": number}"""
 
     fun buildSystemPrompt(

@@ -12,44 +12,39 @@ import com.google.gson.reflect.TypeToken
 import java.io.File
 
 /**
- * Exports and imports Jarvis's learned memory notes and per-app UI layouts
- * as portable JSON (excludes API keys!) so learning survives reinstalls and new phones.
+ * Exports and imports Jarvis's memory notes, per-app UI layouts, flow macros,
+ * routines, and Termux workflow names as portable JSON (excludes API keys!).
  */
 object BrainBackupManager {
 
     const val BACKUP_FILENAME = "jarvis_brain_backup.json"
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
-    fun buildBackupJson(memory: LocalMemoryStore, appMemory: AppMemoryStore): String {
+    fun buildBackupJson(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore): String {
         val payload = mapOf(
-            "version" to 1,
+            "version" to 2,
             "exported_at" to System.currentTimeMillis(),
             "memory_notes" to memory.getMemoryNotes(),
-            "app_layouts" to appMemory.getAllSnapshot()
+            "app_layouts" to appMemory.getAllSnapshot(),
+            "app_flows" to appMemory.getAllFlowsSnapshot(),
+            "routines" to RoutinesManager(context).loadAll(),
+            "termux_workflows" to memory.getTermuxWorkflows()
         )
         return gson.toJson(payload)
     }
 
-    /**
-     * Saves a copy to Downloads/Jarvis/jarvis_brain_backup.json (zero extra permission on Android 10+).
-     */
     fun exportToPublicDocuments(
         context: Context,
         memory: LocalMemoryStore,
         appMemory: AppMemoryStore
     ): Pair<Boolean, String> {
-        val json = buildBackupJson(memory, appMemory)
+        val json = buildBackupJson(context, memory, appMemory)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val relPath = "${Environment.DIRECTORY_DOCUMENTS}/Jarvis"
-                // Delete existing backup with same name so we keep one clean file
                 val sel = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-                resolver.delete(
-                    MediaStore.Files.getContentUri("external"),
-                    sel,
-                    arrayOf(BACKUP_FILENAME, "$relPath/")
-                )
+                resolver.delete(MediaStore.Files.getContentUri("external"), sel, arrayOf(BACKUP_FILENAME, "$relPath/"))
                 val cv = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, BACKUP_FILENAME)
                     put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
@@ -72,23 +67,6 @@ object BrainBackupManager {
         }
     }
 
-    fun exportToUri(
-        context: Context,
-        uri: Uri,
-        memory: LocalMemoryStore,
-        appMemory: AppMemoryStore
-    ): Pair<Boolean, String> {
-        return try {
-            val json = buildBackupJson(memory, appMemory)
-            context.contentResolver.openOutputStream(uri)?.use {
-                it.write(json.toByteArray(Charsets.UTF_8))
-            } ?: return false to "Could not open output stream."
-            true to "Exported Jarvis brain backup."
-        } catch (e: Exception) {
-            false to "Export failed: ${e.message}"
-        }
-    }
-
     fun importFromUri(
         context: Context,
         uri: Uri,
@@ -98,13 +76,14 @@ object BrainBackupManager {
         return try {
             val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 ?: return false to "Could not read selected file."
-            importFromJson(text, memory, appMemory)
+            importFromJson(context, text, memory, appMemory)
         } catch (e: Exception) {
             false to "Import failed: ${e.message}"
         }
     }
 
     fun importFromJson(
+        context: Context,
         json: String,
         memory: LocalMemoryStore,
         appMemory: AppMemoryStore
@@ -124,8 +103,29 @@ object BrainBackupManager {
                     gson.fromJson(root.get("app_layouts"), type) ?: emptyMap()
                 layoutsMerged = appMemory.mergeAll(incoming)
             }
-            DiagnosticLog.log("MEM", "Imported backup: $notesAdded notes, $layoutsMerged app layouts")
-            true to "Restored $notesAdded notes and $layoutsMerged app layouts."
+            var flowsMerged = 0
+            if (root.has("app_flows") && root.get("app_flows").isJsonObject) {
+                val fType = object : TypeToken<Map<String, LearnedFlow>>() {}.type
+                val incomingFlows: Map<String, LearnedFlow> =
+                    gson.fromJson(root.get("app_flows"), fType) ?: emptyMap()
+                flowsMerged = appMemory.mergeFlows(incomingFlows)
+            }
+            if (root.has("routines") && root.get("routines").isJsonObject) {
+                val rType = object : TypeToken<Map<String, RoutineScene>>() {}.type
+                val incomingRoutines: Map<String, RoutineScene> =
+                    gson.fromJson(root.get("routines"), rType) ?: emptyMap()
+                val rm = RoutinesManager(context)
+                val merged = rm.loadAll()
+                merged.putAll(incomingRoutines)
+                rm.saveAll(merged)
+            }
+            if (root.has("termux_workflows") && root.get("termux_workflows").isJsonObject) {
+                for ((k, v) in root.getAsJsonObject("termux_workflows").entrySet()) {
+                    memory.saveTermuxWorkflow(k, v.asString)
+                }
+            }
+            DiagnosticLog.log("MEM", "Imported backup: $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows")
+            true to "Restored $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows."
         } catch (e: Exception) {
             false to "Invalid backup JSON: ${e.message}"
         }

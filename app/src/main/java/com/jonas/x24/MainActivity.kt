@@ -3,9 +3,13 @@ package com.jonas.x24
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Base64
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
@@ -20,11 +24,15 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.jonas.x24.agent.AgentListener
 import com.jonas.x24.agent.ConfirmationRequest
+import com.jonas.x24.agent.FeedbackCue
+import com.jonas.x24.agent.GeminiLiveClient
 import com.jonas.x24.agent.JarvisSession
 import com.jonas.x24.agent.SmartSpeechListener
 import com.jonas.x24.agent.TimelineItem
 import com.jonas.x24.services.JarvisOverlayService
+import com.jonas.x24.ui.JarvisWidgetProvider
 import com.jonas.x24.ui.TimelineAdapter
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity(), AgentListener {
@@ -39,16 +47,22 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var chipScreenshot: Chip
     private lateinit var chipVoice: Chip
     private lateinit var chipBubble: Chip
+    private lateinit var chipLive: Chip
 
     private var speech: SmartSpeechListener? = null
+    private var liveClient: GeminiLiveClient? = null
     private var isRunning = false
     private var syncingChips = false
+    private var pendingSharedImageB64: String? = null
 
     private val micPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startVoiceInput()
-        else Toast.makeText(this, "Microphone permission is required for voice input.", Toast.LENGTH_SHORT).show()
+        else {
+            chipLive.isChecked = false
+            Toast.makeText(this, "Microphone permission is required for voice.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,12 +80,31 @@ class MainActivity : AppCompatActivity(), AgentListener {
         chipScreenshot = findViewById(R.id.chipScreenshot)
         chipVoice = findViewById(R.id.chipVoice)
         chipBubble = findViewById(R.id.chipBubble)
+        chipLive = findViewById(R.id.chipLive)
 
         adapter = TimelineAdapter { cardId, approved ->
             JarvisSession.resolveConfirmation(cardId, approved)
         }
         rvTimeline.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         rvTimeline.adapter = adapter
+
+        liveClient = GeminiLiveClient(
+            onStatus = { status, live ->
+                runOnUiThread {
+                    tvStatus.text = status
+                    syncingChips = true
+                    chipLive.isChecked = live
+                    syncingChips = false
+                }
+            },
+            onTranscript = { chunk ->
+                runOnUiThread {
+                    if (chunk.isNotBlank()) {
+                        tvStatus.text = "Live: ${chunk.take(36)}"
+                    }
+                }
+            }
+        )
 
         speech = SmartSpeechListener(
             context = this,
@@ -108,9 +141,11 @@ class MainActivity : AppCompatActivity(), AgentListener {
         }
         findViewById<ImageButton>(R.id.btnClear).setOnClickListener {
             speech?.cancel()
+            liveClient?.stop()
             JarvisSession.clearAll()
         }
         btnMic.setOnClickListener {
+            liveClient?.stop()
             if (speech?.isListening() == true) {
                 speech?.finishNow()
                 return@setOnClickListener
@@ -129,7 +164,9 @@ class MainActivity : AppCompatActivity(), AgentListener {
                 JarvisSession.cancelRun()
             } else {
                 val text = etPrompt.text.toString().trim()
-                if (text.isNotEmpty()) submitPrompt(text)
+                if (text.isNotEmpty() || pendingSharedImageB64 != null) {
+                    submitPrompt(text.ifEmpty { "What is in this image?" })
+                }
             }
         }
 
@@ -162,6 +199,23 @@ class MainActivity : AppCompatActivity(), AgentListener {
                 JarvisSession.memory.saveConfig(JarvisSession.memory.loadConfig().copy(overlayEnabled = false))
             }
         }
+        chipLive.setOnCheckedChangeListener { _, checked ->
+            if (syncingChips) return@setOnCheckedChangeListener
+            if (checked) {
+                speech?.cancel()
+                JarvisSession.voice.stop()
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    FeedbackCue.playListenStart(this)
+                    liveClient?.start(JarvisSession.memory.loadConfig())
+                } else {
+                    syncingChips = true; chipLive.isChecked = false; syncingChips = false
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } else {
+                liveClient?.stop()
+                tvStatus.text = "Ready"
+            }
+        }
 
         syncChips()
         if (JarvisSession.items.isEmpty()) {
@@ -170,6 +224,69 @@ class MainActivity : AppCompatActivity(), AgentListener {
             adapter.setItems(JarvisSession.items.toList())
             scrollToBottom()
         }
+
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(JarvisWidgetProvider.EXTRA_AUTO_LISTEN, false)) {
+            intent.removeExtra(JarvisWidgetProvider.EXTRA_AUTO_LISTEN)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startVoiceInput()
+            } else {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            val type = intent.type.orEmpty()
+            if (type.startsWith("text/")) {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+                if (sharedText.isNotEmpty()) {
+                    etPrompt.setText("Help me with this:\n$sharedText")
+                    Toast.makeText(this, "Shared text ready — tap Run.", Toast.LENGTH_SHORT).show()
+                }
+            } else if (type.startsWith("image/")) {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) {
+                    pendingSharedImageB64 = encodeUriToJpegB64(uri)
+                    if (pendingSharedImageB64 != null) {
+                        etPrompt.setText("Analyze this shared image.")
+                        Toast.makeText(this, "Shared image attached — tap Run.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            intent.action = Intent.ACTION_MAIN
+        }
+    }
+
+    private fun encodeUriToJpegB64(uri: Uri, maxWidth: Int = 768): String? {
+        return try {
+            val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+            val scaled = if (raw.width > maxWidth) {
+                val ratio = maxWidth.toFloat() / raw.width.toFloat()
+                val h = (raw.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(raw, maxWidth, h, true).also { raw.recycle() }
+            } else raw
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+            scaled.recycle()
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun onResume() {
@@ -177,7 +294,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         JarvisSession.addUiListener(this)
         JarvisSession.onAutoListenRequested = { forConfirm ->
             runOnUiThread {
-                if (!isFinishing && hasWindowFocus() &&
+                if (!isFinishing && hasWindowFocus() && liveClient?.isActive() != true &&
                     ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 ) {
                     tvStatus.text = if (forConfirm) "Say yes or no..." else "Listening for follow-up..."
@@ -202,6 +319,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        liveClient?.shutdown()
         speech?.destroy()
     }
 
@@ -211,6 +329,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         chipScreen.isChecked = cfg.autoReadScreen
         chipVoice.isChecked = cfg.voiceOut
         chipBubble.isChecked = JarvisOverlayService.isActive
+        chipLive.isChecked = liveClient?.isActive() == true
         syncingChips = false
     }
 
@@ -218,7 +337,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         val cfg = JarvisSession.memory.loadConfig()
         if (!cfg.isConfigured()) {
             JarvisSession.postLocalAssistantMessage(
-                "Jarvis v2 ready. Tap Config to paste your Google AI Studio API key, and Perms to turn on Accessibility, Battery Unrestricted, or the Floating Bubble."
+                "Jarvis v2.2 ready. Tap Config to add your Google AI Studio API key, and Perms to enable Accessibility, Battery Unrestricted, or the Floating Bubble."
             )
             return
         }
@@ -235,14 +354,21 @@ class MainActivity : AppCompatActivity(), AgentListener {
     }
 
     private fun startVoiceInput() {
+        FeedbackCue.playListenStart(this)
         speech?.start()
     }
 
     private fun submitPrompt(text: String) {
         val attachShot = chipScreenshot.isChecked
+        val sharedImg = pendingSharedImageB64
+        pendingSharedImageB64 = null
         chipScreenshot.isChecked = false
         etPrompt.setText("")
-        JarvisSession.submitUserPrompt(text, attachScreenshot = attachShot)
+        JarvisSession.submitUserPrompt(
+            text,
+            attachScreenshot = attachShot,
+            preloadedScreenshotBase64 = sharedImg
+        )
     }
 
     private fun scrollToBottom() {

@@ -24,6 +24,8 @@ import com.jonas.x24.agent.AiProvider
 import com.jonas.x24.agent.AppMemoryStore
 import com.jonas.x24.agent.BrainBackupManager
 import com.jonas.x24.agent.LocalMemoryStore
+import com.jonas.x24.agent.RoutinesManager
+import com.jonas.x24.agent.TokenTracker
 import com.jonas.x24.agent.TtsEngine
 import com.jonas.x24.agent.VoiceEngine
 import java.util.Locale
@@ -36,6 +38,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvMemoryList: TextView
     private lateinit var tvAppLayoutsHeader: TextView
     private lateinit var tvAppLayoutsList: TextView
+    private lateinit var tvTokenMeter: TextView
     private lateinit var voiceEngine: VoiceEngine
     private var selectedProvider: AiProvider = AiProvider.GEMINI
     private var selectedTtsEngine: TtsEngine = TtsEngine.GEMINI_TTS
@@ -87,9 +90,12 @@ class SettingsActivity : AppCompatActivity() {
         val swAutoScreen = findViewById<MaterialSwitch>(R.id.swAutoReadScreen)
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
         val swProactive = findViewById<MaterialSwitch>(R.id.swProactive)
+        val swShake = findViewById<MaterialSwitch>(R.id.swShake)
+        val etIgnoredNotifs = findViewById<TextInputEditText>(R.id.etIgnoredNotifs)
         val tvPauseLabel = findViewById<TextView>(R.id.tvPauseLabel)
         val sbPauseTimeout = findViewById<SeekBar>(R.id.sbPauseTimeout)
         val cgTtsEngine = findViewById<ChipGroup>(R.id.cgTtsEngine)
+        val chipTtsHybrid = findViewById<Chip>(R.id.chipTtsHybrid)
         val chipTtsGemini = findViewById<Chip>(R.id.chipTtsGemini)
         val chipTtsAndroid = findViewById<Chip>(R.id.chipTtsAndroid)
         val btnPickVoice = findViewById<Button>(R.id.btnPickVoice)
@@ -109,6 +115,12 @@ class SettingsActivity : AppCompatActivity() {
         val btnClearMemory = findViewById<Button>(R.id.btnClearMemory)
         tvAppLayoutsHeader = findViewById(R.id.tvAppLayoutsHeader)
         tvAppLayoutsList = findViewById(R.id.tvAppLayoutsList)
+        tvTokenMeter = findViewById(R.id.tvTokenMeter)
+        findViewById<Button>(R.id.btnResetMeter).setOnClickListener {
+            TokenTracker.reset(this)
+            renderNotes()
+            Toast.makeText(this, "Token meter reset.", Toast.LENGTH_SHORT).show()
+        }
         val btnClearAppLayouts = findViewById<Button>(R.id.btnClearAppLayouts)
 
         etWorkerUrl.setText(cfg.workerUrl)
@@ -120,6 +132,8 @@ class SettingsActivity : AppCompatActivity() {
         swAutoScreen.isChecked = cfg.autoReadScreen
         swVoice.isChecked = cfg.voiceOut
         swProactive.isChecked = cfg.proactiveEnabled
+        swShake.isChecked = cfg.shakeEnabled
+        etIgnoredNotifs.setText(cfg.ignoredNotifPackages)
         etTtsModel.setText(cfg.ttsModel)
 
         // Pause timeout range: 1.2s .. 5.2s (progress 0..40 => 100ms per step)
@@ -133,9 +147,10 @@ class SettingsActivity : AppCompatActivity() {
         fun currentPitch(): Float = 0.7f + (sbSpeechPitch.progress / 60f) * 0.6f
 
         fun updateVoiceUi() {
-            val isGemini = selectedTtsEngine == TtsEngine.GEMINI_TTS
+            val isAndroidOnly = selectedTtsEngine == TtsEngine.ANDROID_TTS
+            val isGemini = !isAndroidOnly
             tilTtsModel.visibility = if (isGemini) View.VISIBLE else View.GONE
-            layoutAndroidVoiceTune.visibility = if (isGemini) View.GONE else View.VISIBLE
+            layoutAndroidVoiceTune.visibility = if (selectedTtsEngine == TtsEngine.GEMINI_TTS) View.GONE else View.VISIBLE
             btnPickVoice.text = if (isGemini) {
                 "Voice: $selectedGeminiVoice"
             } else {
@@ -147,16 +162,17 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         when (selectedTtsEngine) {
+            TtsEngine.HYBRID -> chipTtsHybrid.isChecked = true
             TtsEngine.GEMINI_TTS -> chipTtsGemini.isChecked = true
             TtsEngine.ANDROID_TTS -> chipTtsAndroid.isChecked = true
         }
         updateVoiceUi()
 
         cgTtsEngine.setOnCheckedStateChangeListener { _, checkedIds ->
-            selectedTtsEngine = if (checkedIds.firstOrNull() == R.id.chipTtsAndroid) {
-                TtsEngine.ANDROID_TTS
-            } else {
-                TtsEngine.GEMINI_TTS
+            selectedTtsEngine = when (checkedIds.firstOrNull()) {
+                R.id.chipTtsAndroid -> TtsEngine.ANDROID_TTS
+                R.id.chipTtsGemini -> TtsEngine.GEMINI_TTS
+                else -> TtsEngine.HYBRID
             }
             updateVoiceUi()
         }
@@ -217,7 +233,9 @@ class SettingsActivity : AppCompatActivity() {
             androidVoiceName = selectedAndroidVoice,
             speechRate = currentRate(),
             speechPitch = currentPitch(),
-            pauseTimeoutMs = currentPauseMs()
+            pauseTimeoutMs = currentPauseMs(),
+            shakeEnabled = swShake.isChecked,
+            ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty()
         )
 
         btnTestVoice.setOnClickListener {
@@ -367,6 +385,13 @@ class SettingsActivity : AppCompatActivity() {
         tvMemoryList.text = formatted.ifEmpty { "(No notes saved yet.)" }
         val (apps, controls) = appMemory.getStats()
         tvAppLayoutsHeader.text = "Learned App Layouts ($apps apps · $controls buttons)"
-        tvAppLayoutsList.text = appMemory.formatSummary()
+        val extra = buildString {
+            append(appMemory.formatSummary())
+            append("\n\nFlow Macros:\n").append(appMemory.formatFlowsList())
+            append("\n\nRoutines:\n").append(RoutinesManager(this@SettingsActivity).formatList())
+            append("\n\nTermux Workflows:\n").append(memory.formatTermuxWorkflows())
+        }
+        tvAppLayoutsList.text = extra
+        tvTokenMeter.text = TokenTracker.formatSummary(this)
     }
 }

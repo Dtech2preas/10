@@ -281,6 +281,17 @@ class x24AccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Lightweight fingerprint of the visible screen used to auto-verify fast taps. */
+    fun getScreenSignature(): String {
+        return try {
+            val snap = captureSnapshot(maxNodes = 40)
+            val labels = snap.elements.take(15).joinToString("|") { "${it.role}:${it.label.take(18)}" }
+            "${snap.packageName}#${snap.elements.size}#${labels.hashCode()}"
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     fun getLastElement(id: Int): ScreenElement? =
         lastSnapshot?.elements?.firstOrNull { it.id == id }
 

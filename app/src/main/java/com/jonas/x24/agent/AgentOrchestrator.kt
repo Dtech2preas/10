@@ -52,15 +52,17 @@ class AgentOrchestrator(
 
     suspend fun runTurn(
         userText: String,
-        attachScreenshot: Boolean = false
+        attachScreenshot: Boolean = false,
+        preloadedScreenshotBase64: String? = null
     ) = coroutineScope {
         activeJob = currentCoroutineContext()[Job]
         AgentForegroundService.onStopRequested = { cancelActiveRun() }
 
         val config = memory.loadConfig()
         val msgId = UUID.randomUUID().toString()
-        listener.onAddItem(TimelineItem.UserMessage(msgId, userText, attachScreenshot))
-        DiagnosticLog.log("USER", "$userText${if (attachScreenshot) " [screenshot]" else ""}")
+        val hasShot = attachScreenshot || !preloadedScreenshotBase64.isNullOrBlank()
+        listener.onAddItem(TimelineItem.UserMessage(msgId, userText, hasShot))
+        DiagnosticLog.log("USER", "$userText${if (hasShot) " [image]" else ""}")
 
         // Append user message to short-term conversation
         conversationHistory.add(JsonObject().apply {
@@ -69,8 +71,8 @@ class AgentOrchestrator(
         })
         trimHistory(16)
 
-        var pendingScreenshot: String? = null
-        if (attachScreenshot) {
+        var pendingScreenshot: String? = preloadedScreenshotBase64
+        if (pendingScreenshot == null && attachScreenshot) {
             listener.onStatus("Capturing screen...", true)
             pendingScreenshot = x24AccessibilityService.instance?.takeScreenshotBase64()
         }

@@ -22,6 +22,9 @@ object JarvisSession : AgentListener {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var appContextRef: Context? = null
+
     lateinit var memory: LocalMemoryStore
         private set
     lateinit var appMemory: AppMemoryStore
@@ -83,12 +86,13 @@ object JarvisSession : AgentListener {
         synchronized(this) {
             if (initialized) return
             val appCtx = context.applicationContext
+            appContextRef = appCtx
             DiagnosticLog.init(appCtx)
             memory = LocalMemoryStore(appCtx)
             appMemory = AppMemoryStore(appCtx)
             commands = CommandManager(appCtx)
             termux = TermuxBridge(appCtx)
-            client = AgentClient()
+            client = AgentClient(appCtx)
             voice = VoiceEngine(appCtx).apply {
                 onStatusNote = { note ->
                     if (!isRunning) {
@@ -113,7 +117,11 @@ object JarvisSession : AgentListener {
         uiListeners.remove(listener)
     }
 
-    fun submitUserPrompt(text: String, attachScreenshot: Boolean = false) {
+    fun submitUserPrompt(
+        text: String,
+        attachScreenshot: Boolean = false,
+        preloadedScreenshotBase64: String? = null
+    ) {
         if (!initialized || text.isBlank()) return
         val clean = text.trim()
 
@@ -126,7 +134,11 @@ object JarvisSession : AgentListener {
         lastInteractionAt = System.currentTimeMillis()
         voice.stop()
         scope.launch {
-            orchestrator.runTurn(clean, attachScreenshot = attachScreenshot)
+            orchestrator.runTurn(
+                clean,
+                attachScreenshot = attachScreenshot,
+                preloadedScreenshotBase64 = preloadedScreenshotBase64
+            )
         }
     }
 
@@ -221,6 +233,7 @@ object JarvisSession : AgentListener {
     override fun onAddItem(item: TimelineItem) {
         if (item is TimelineItem.AssistantMessage) {
             lastAssistantReply = item.text
+            appContextRef?.let { com.jonas.x24.ui.JarvisWidgetProvider.updateAll(it) }
         }
         items.add(item)
         while (items.size > 160) {

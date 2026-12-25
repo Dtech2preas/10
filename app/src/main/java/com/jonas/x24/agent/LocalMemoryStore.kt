@@ -24,13 +24,15 @@ class LocalMemoryStore(context: Context) {
             autoReadScreen = prefs.getBoolean(KEY_AUTO_READ_SCREEN, true),
             proactiveEnabled = prefs.getBoolean(KEY_PROACTIVE_ENABLED, true),
             overlayEnabled = prefs.getBoolean(KEY_OVERLAY_ENABLED, false),
-            ttsEngine = TtsEngine.fromId(prefs.getString(KEY_TTS_ENGINE, TtsEngine.GEMINI_TTS.id)),
+            ttsEngine = TtsEngine.fromId(prefs.getString(KEY_TTS_ENGINE, TtsEngine.HYBRID.id)),
             ttsVoice = prefs.getString(KEY_TTS_VOICE, DEFAULT_GEMINI_VOICE)?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_VOICE,
             ttsModel = prefs.getString(KEY_TTS_MODEL, DEFAULT_TTS_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_TTS_MODEL,
             androidVoiceName = prefs.getString(KEY_ANDROID_VOICE, "") ?: "",
             speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.6f, 1.6f),
             speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 0.94f).coerceIn(0.6f, 1.5f),
-            pauseTimeoutMs = prefs.getLong(KEY_PAUSE_TIMEOUT_MS, 2600L).coerceIn(1200L, 6000L)
+            pauseTimeoutMs = prefs.getLong(KEY_PAUSE_TIMEOUT_MS, 2600L).coerceIn(1200L, 6000L),
+            shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, false),
+            ignoredNotifPackages = prefs.getString(KEY_IGNORED_NOTIF_PKGS, "") ?: ""
         )
     }
 
@@ -55,6 +57,8 @@ class LocalMemoryStore(context: Context) {
             .putFloat(KEY_SPEECH_RATE, config.speechRate.coerceIn(0.6f, 1.6f))
             .putFloat(KEY_SPEECH_PITCH, config.speechPitch.coerceIn(0.6f, 1.5f))
             .putLong(KEY_PAUSE_TIMEOUT_MS, config.pauseTimeoutMs.coerceIn(1200L, 6000L))
+            .putBoolean(KEY_SHAKE_ENABLED, config.shakeEnabled)
+            .putString(KEY_IGNORED_NOTIF_PKGS, config.ignoredNotifPackages.trim())
             .apply()
     }
 
@@ -93,6 +97,31 @@ class LocalMemoryStore(context: Context) {
         return notes.mapIndexed { idx, n -> "${idx + 1}. $n" }.joinToString("\n")
     }
 
+    fun getTermuxWorkflows(): MutableMap<String, String> {
+        val raw = prefs.getString(KEY_TERMUX_WORKFLOWS, "{}") ?: "{}"
+        return try {
+            val type = object : TypeToken<MutableMap<String, String>>() {}.type
+            gson.fromJson(raw, type) ?: mutableMapOf()
+        } catch (_: Exception) {
+            mutableMapOf()
+        }
+    }
+
+    fun saveTermuxWorkflow(name: String, command: String): Boolean {
+        val key = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+        if (key.isEmpty() || command.isBlank()) return false
+        val map = getTermuxWorkflows()
+        map[key] = command.trim()
+        prefs.edit().putString(KEY_TERMUX_WORKFLOWS, gson.toJson(map)).apply()
+        return true
+    }
+
+    fun formatTermuxWorkflows(): String {
+        val map = getTermuxWorkflows()
+        if (map.isEmpty()) return "(No saved Termux workflows yet.)"
+        return map.entries.joinToString("\n") { (k, v) -> "- $k: $v" }
+    }
+
     companion object {
         private const val PREFS_NAME = "jarvis_v2_prefs"
         private const val KEY_PROVIDER = "provider"
@@ -113,6 +142,9 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_SPEECH_PITCH = "speech_pitch"
         private const val KEY_PAUSE_TIMEOUT_MS = "pause_timeout_ms"
+        private const val KEY_SHAKE_ENABLED = "shake_enabled"
+        private const val KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs"
+        private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
 
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"

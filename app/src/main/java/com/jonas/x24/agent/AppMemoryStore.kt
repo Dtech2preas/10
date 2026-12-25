@@ -32,6 +32,18 @@ data class LearnedAppLayout(
     val lastUpdated: Long = System.currentTimeMillis()
 )
 
+data class FlowStep(
+    val tool: String,
+    val argsJson: String = "{}"
+)
+
+data class LearnedFlow(
+    val name: String,
+    val appLabel: String,
+    val steps: List<FlowStep>,
+    val uses: Int = 0
+)
+
 /**
  * Local per-app UI layout memory so Jarvis remembers fixed buttons
  * (by viewId, label, and normalized screen coordinates) and can tap them
@@ -247,7 +259,88 @@ class AppMemoryStore(context: Context) {
 
     @Synchronized
     fun clearAll() {
-        prefs.edit().remove(KEY_LAYOUTS).apply()
+        prefs.edit().remove(KEY_LAYOUTS).remove(KEY_FLOWS).apply()
+    }
+
+    // --- Multi-step Flow Macros (replays verified sequences locally with 0 LLM tokens!) ---
+
+    @Synchronized
+    private fun loadFlows(): MutableMap<String, LearnedFlow> {
+        val raw = prefs.getString(KEY_FLOWS, "{}") ?: "{}"
+        return try {
+            val type = object : TypeToken<MutableMap<String, LearnedFlow>>() {}.type
+            gson.fromJson(raw, type) ?: mutableMapOf()
+        } catch (_: Exception) {
+            mutableMapOf()
+        }
+    }
+
+    @Synchronized
+    private fun saveFlows(map: Map<String, LearnedFlow>) {
+        prefs.edit().putString(KEY_FLOWS, gson.toJson(map)).apply()
+    }
+
+    @Synchronized
+    fun saveFlow(name: String, appLabel: String, stepsJson: String): Pair<Boolean, String> {
+        val key = normalizeActionKey(name)
+        if (key.isEmpty()) return false to "Flow name is empty."
+        return try {
+            val arr = com.google.gson.JsonParser.parseString(stepsJson).asJsonArray
+            val steps = mutableListOf<FlowStep>()
+            for (el in arr) {
+                val obj = el.asJsonObject
+                val tool = obj.get("tool")?.asString ?: obj.get("name")?.asString ?: continue
+                val args = if (obj.has("args") && obj.get("args").isJsonObject) {
+                    obj.getAsJsonObject("args").toString()
+                } else "{}"
+                steps.add(FlowStep(tool, args))
+            }
+            if (steps.isEmpty()) return false to "No valid steps found in steps_json."
+            val all = loadFlows()
+            all[key] = LearnedFlow(key, appLabel.ifBlank { "App" }, steps)
+            saveFlows(all)
+            true to "Saved flow macro '$key' (${steps.size} steps)."
+        } catch (e: Exception) {
+            false to "Invalid steps_json: ${e.message}"
+        }
+    }
+
+    @Synchronized
+    fun findFlow(name: String): LearnedFlow? {
+        val key = normalizeActionKey(name)
+        val all = loadFlows()
+        return all[key] ?: all.values.firstOrNull { it.name.contains(key) || key.contains(it.name) }
+    }
+
+    @Synchronized
+    fun incrementFlowUse(name: String) {
+        val key = normalizeActionKey(name)
+        val all = loadFlows()
+        val f = all[key] ?: return
+        all[key] = f.copy(uses = f.uses + 1)
+        saveFlows(all)
+    }
+
+    @Synchronized
+    fun getAllFlowsSnapshot(): Map<String, LearnedFlow> = loadFlows()
+
+    @Synchronized
+    fun mergeFlows(incoming: Map<String, LearnedFlow>): Int {
+        val all = loadFlows()
+        for ((k, v) in incoming) {
+            if (!all.containsKey(k) || v.uses >= (all[k]?.uses ?: 0)) all[k] = v
+        }
+        saveFlows(all)
+        return incoming.size
+    }
+
+    @Synchronized
+    fun formatFlowsList(): String {
+        val all = loadFlows()
+        if (all.isEmpty()) return "(No saved flow macros yet.)"
+        return all.values.joinToString("\n") { f ->
+            "- ${f.name} [${f.appLabel}] (${f.steps.size} steps, used ${f.uses}x)"
+        }
     }
 
     private fun findLayout(
@@ -272,5 +365,6 @@ class AppMemoryStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "jarvis_app_layouts"
         private const val KEY_LAYOUTS = "layouts_json"
+        private const val KEY_FLOWS = "flows_json"
     }
 }

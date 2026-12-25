@@ -46,7 +46,7 @@ class ProactiveEngine(
 
         val battery = getBatteryPercent()
         val notifCount = try {
-            x24NotificationService.instance?.getActiveEntries()?.size ?: 0
+            x24NotificationService.instance?.getActiveEntries(cfg.ignoredNotifPackages)?.size ?: 0
         } catch (_: Exception) { 0 }
 
         val fallback = buildLocalGreeting(partOfDay, battery, notifCount)
@@ -101,7 +101,7 @@ class ProactiveEngine(
         // Unread notification check-in (once per 35 min, only if idle > 10 min)
         val idleMs = now - JarvisSession.lastInteractionAt
         val unread = try {
-            x24NotificationService.instance?.getActiveEntries()?.size ?: 0
+            x24NotificationService.instance?.getActiveEntries(cfg.ignoredNotifPackages)?.size ?: 0
         } catch (_: Exception) { 0 }
         if (unread >= 3 && idleMs > 10 * 60 * 1000L && (now - lastNotifNudgeAt) > 35 * 60 * 1000L) {
             lastNotifNudgeAt = now

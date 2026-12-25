@@ -14,12 +14,13 @@ enum class AiProvider(val id: String, val label: String) {
 }
 
 enum class TtsEngine(val id: String, val label: String) {
+    HYBRID("hybrid", "Hybrid (Fast + Studio)"),
     GEMINI_TTS("gemini_tts", "Gemini Neural Voice"),
     ANDROID_TTS("android_tts", "Phone System Voice");
 
     companion object {
         fun fromId(id: String?): TtsEngine =
-            values().firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI_TTS
+            values().firstOrNull { it.id.equals(id, ignoreCase = true) } ?: HYBRID
     }
 }
 
@@ -41,7 +42,9 @@ data class AgentConfig(
     val androidVoiceName: String = "",
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 0.94f,
-    val pauseTimeoutMs: Long = 2600L
+    val pauseTimeoutMs: Long = 2600L,
+    val shakeEnabled: Boolean = false,
+    val ignoredNotifPackages: String = ""
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

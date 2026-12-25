@@ -139,9 +139,12 @@ class VoiceEngine(private val context: Context) {
 
         stop()
 
-        val useGemini = config.ttsEngine == TtsEngine.GEMINI_TTS &&
-            config.provider == AiProvider.GEMINI &&
-            config.apiKey.isNotBlank()
+        val hasGemini = config.provider == AiProvider.GEMINI && config.apiKey.isNotBlank()
+        val useGemini = hasGemini && when (config.ttsEngine) {
+            TtsEngine.GEMINI_TTS -> true
+            TtsEngine.ANDROID_TTS -> false
+            TtsEngine.HYBRID -> clean.length > 85 // instant Phone Voice for short replies, Studio voice for longer answers!
+        }
 
         if (!useGemini) {
             DiagnosticLog.log("TTS", "Speaking via Android TTS (${clean.length} chars)")

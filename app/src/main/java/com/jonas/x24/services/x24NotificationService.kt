@@ -42,7 +42,12 @@ class x24NotificationService : NotificationListenerService() {
         instance = null
     }
 
-    fun getActiveEntries(): List<NotificationEntry> {
+    fun getActiveEntries(ignoredCsv: String = ""): List<NotificationEntry> {
+        val ignoredSet = ignoredCsv
+            .split(",")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
         val entries = mutableListOf<NotificationEntry>()
         try {
             val active = activeNotifications ?: return entries
@@ -50,6 +55,9 @@ class x24NotificationService : NotificationListenerService() {
             for (sbn in active) {
                 val pkg = sbn.packageName
                 if (sbn.isOngoing || pkg == "android" || pkg == "com.android.systemui" || pkg == packageName) {
+                    continue
+                }
+                if (ignoredSet.any { pkg.lowercase().contains(it) }) {
                     continue
                 }
                 val extras = sbn.notification.extras

@@ -31,7 +31,9 @@ import com.jonas.x24.R
 import com.jonas.x24.agent.AgentListener
 import com.jonas.x24.agent.ConfirmationRequest
 import com.jonas.x24.agent.DiagnosticLog
+import com.jonas.x24.agent.FeedbackCue
 import com.jonas.x24.agent.JarvisSession
+import com.jonas.x24.agent.ShakeDetector
 import com.jonas.x24.agent.SmartSpeechListener
 import com.jonas.x24.agent.TimelineItem
 import kotlin.math.abs
@@ -58,8 +60,15 @@ class JarvisOverlayService : Service(), AgentListener {
     private var currentConfirmId: String? = null
 
     private var speech: SmartSpeechListener? = null
+    private var shakeDetector: ShakeDetector? = null
     private var isCardOpen = false
     private var pendingNudgeText: String? = null
+
+    private val autoDimRunnable = Runnable {
+        if (!isCardOpen && !JarvisSession.isRunning) {
+            bubbleView?.animate()?.alpha(0.42f)?.setDuration(350L)?.start()
+        }
+    }
 
     private val nudgeCheckRunnable = object : Runnable {
         override fun run() {
@@ -123,6 +132,16 @@ class JarvisOverlayService : Service(), AgentListener {
         }
 
         createBubble()
+        scheduleAutoDim()
+        if (JarvisSession.memory.loadConfig().shakeEnabled) {
+            shakeDetector = ShakeDetector(this) {
+                handler.post {
+                    wakeOrb()
+                    if (!isCardOpen) showCard()
+                    startListening()
+                }
+            }.also { it.start() }
+        }
         JarvisSession.onOverlayAutoListenRequested = { forConfirm ->
             handler.post {
                 if (isCardOpen) {
@@ -154,6 +173,8 @@ class JarvisOverlayService : Service(), AgentListener {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(nudgeCheckRunnable)
+        handler.removeCallbacks(autoDimRunnable)
+        shakeDetector?.stop()
         JarvisSession.onOverlayAutoListenRequested = null
         JarvisSession.removeUiListener(this)
         speech?.destroy()
@@ -274,9 +295,21 @@ class JarvisOverlayService : Service(), AgentListener {
         }
     }
 
+    private fun wakeOrb() {
+        handler.removeCallbacks(autoDimRunnable)
+        bubbleView?.animate()?.alpha(1.0f)?.setDuration(150L)?.start()
+    }
+
+    private fun scheduleAutoDim() {
+        handler.removeCallbacks(autoDimRunnable)
+        handler.postDelayed(autoDimRunnable, 6000L)
+    }
+
     private fun setOrbColor(hex: String) {
+        wakeOrb()
         val bg = bubbleView?.background as? GradientDrawable ?: return
         bg.setColor(Color.parseColor(hex))
+        if (hex == "#22D3EE" && !isCardOpen) scheduleAutoDim()
     }
 
     private fun showCard() {
@@ -424,10 +457,13 @@ class JarvisOverlayService : Service(), AgentListener {
         isCardOpen = false
         cardView?.visibility = View.GONE
         setOrbColor("#22D3EE")
+        scheduleAutoDim()
     }
 
     private fun startListening() {
+        wakeOrb()
         JarvisSession.voice.stop()
+        FeedbackCue.playListenStart(this)
         speech?.start()
     }
 

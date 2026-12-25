@@ -37,6 +37,16 @@ object SafetyGate {
                 )
             }
 
+            "run_termux_workflow" -> {
+                val name = call.getString("name")
+                ConfirmationRequest(
+                    title = "Run Termux Workflow?",
+                    summary = "Workflow: $name",
+                    detail = "Jarvis will execute the saved Termux command named '$name'.",
+                    toolName = call.name
+                )
+            }
+
             "send_sms" -> {
                 val to = call.getString("to")
                 val msg = call.getString("message")

@@ -217,6 +217,27 @@
             android:textColor="@color/text_primary"
             android:layout_marginVertical="6dp" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swShake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Shake phone to talk (when Bubble is active)"
+            android:textColor="@color/text_primary"
+            android:layout_marginVertical="6dp" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Muted notification apps (comma-separated)"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etIgnoredNotifs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <TextView
             android:id="@+id/tvPauseLabel"
             android:layout_width="wrap_content"
@@ -251,6 +272,13 @@
             android:layout_marginBottom="8dp"
             app:singleSelection="true"
             app:selectionRequired="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipTtsHybrid"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Hybrid (Fast+Studio)" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chipTtsGemini"
@@ -463,6 +491,42 @@
             android:layout_height="44dp"
             android:layout_marginTop="10dp"
             android:text="Clear Learned App Layouts"
+            app:cornerRadius="10dp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/divider"
+            android:layout_marginVertical="20dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Token &amp; Credit Meter"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_primary"
+            android:layout_marginTop="18dp" />
+
+        <TextView
+            android:id="@+id/tvTokenMeter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:padding="12dp"
+            android:background="@color/surface_dark"
+            android:fontFamily="monospace"
+            android:textSize="12sp"
+            android:textColor="@color/accent_cyan" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnResetMeter"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginTop="6dp"
+            android:text="Reset Meter"
+            android:textSize="11sp"
             app:cornerRadius="10dp" />
 
         <View

@@ -1,5 +1,6 @@
 package com.jonas.x24.agent
 
+import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -18,7 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *   2. Azure AI / Azure OpenAI       — direct chat completions endpoint
  *   3. Cloudflare Worker (worker.js) — optional proxy/Workers AI backend
  */
-class AgentClient {
+class AgentClient(private val context: Context? = null) {
 
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -152,16 +153,22 @@ class AgentClient {
                         rawError = body
                     )
                 }
-                parseGeminiResponse(body)
+                parseGeminiResponse(body, model)
             }
         } catch (e: Exception) {
             AgentApiResponse("Could not reach Gemini API: ${e.message}", emptyList(), true, e.message)
         }
     }
 
-    private fun parseGeminiResponse(rawBody: String): AgentApiResponse {
+    private fun parseGeminiResponse(rawBody: String, model: String): AgentApiResponse {
         return try {
             val root = JsonParser.parseString(rawBody).asJsonObject
+            if (root.has("usageMetadata") && root.get("usageMetadata").isJsonObject && context != null) {
+                val u = root.getAsJsonObject("usageMetadata")
+                val inTok = u.get("promptTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                val outTok = u.get("candidatesTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                TokenTracker.record(context, model, inTok, outTok)
+            }
             if (root.has("error")) {
                 val msg = extractApiError(rawBody) ?: "Unknown Gemini error"
                 return AgentApiResponse("Gemini error: $msg", emptyList(), true, rawBody)
