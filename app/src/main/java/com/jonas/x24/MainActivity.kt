@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var btnSend: MaterialButton
     private lateinit var btnMic: MaterialButton
     private lateinit var chipScreen: Chip
+    private lateinit var chipRealtime: Chip
     private lateinit var chipScreenshot: Chip
     private lateinit var chipVoice: Chip
     private lateinit var chipBubble: Chip
@@ -77,6 +78,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         btnSend = findViewById(R.id.btnSend)
         btnMic = findViewById(R.id.btnMic)
         chipScreen = findViewById(R.id.chipScreen)
+        chipRealtime = findViewById(R.id.chipRealtime)
         chipScreenshot = findViewById(R.id.chipScreenshot)
         chipVoice = findViewById(R.id.chipVoice)
         chipBubble = findViewById(R.id.chipBubble)
@@ -173,6 +175,16 @@ class MainActivity : AppCompatActivity(), AgentListener {
         chipScreen.setOnCheckedChangeListener { _, checked ->
             if (syncingChips) return@setOnCheckedChangeListener
             JarvisSession.memory.saveConfig(JarvisSession.memory.loadConfig().copy(autoReadScreen = checked))
+        }
+        chipRealtime.setOnCheckedChangeListener { _, checked ->
+            if (syncingChips) return@setOnCheckedChangeListener
+            JarvisSession.memory.saveConfig(JarvisSession.memory.loadConfig().copy(realtimeMode = checked))
+            com.jonas.x24.services.x24AccessibilityService.setRealtimeMode(checked)
+            Toast.makeText(
+                this,
+                if (checked) "Real-Time screen watch ON (fast 250ms scan, higher battery)" else "Real-Time screen watch OFF (battery-saving)",
+                Toast.LENGTH_SHORT
+            ).show()
         }
         chipVoice.setOnCheckedChangeListener { _, checked ->
             if (syncingChips) return@setOnCheckedChangeListener
@@ -325,8 +337,10 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
     private fun syncChips() {
         val cfg = JarvisSession.memory.loadConfig()
+        com.jonas.x24.services.x24AccessibilityService.setRealtimeMode(cfg.realtimeMode)
         syncingChips = true
         chipScreen.isChecked = cfg.autoReadScreen
+        chipRealtime.isChecked = cfg.realtimeMode
         chipVoice.isChecked = cfg.voiceOut
         chipBubble.isChecked = JarvisOverlayService.isActive
         chipLive.isChecked = liveClient?.isActive() == true

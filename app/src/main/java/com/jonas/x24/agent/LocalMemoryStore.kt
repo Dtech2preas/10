@@ -39,7 +39,8 @@ class LocalMemoryStore(context: Context) {
             speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 0.94f).coerceIn(0.6f, 1.5f),
             pauseTimeoutMs = prefs.getLong(KEY_PAUSE_TIMEOUT_MS, 2600L).coerceIn(1200L, 6000L),
             shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, false),
-            ignoredNotifPackages = prefs.getString(KEY_IGNORED_NOTIF_PKGS, "") ?: ""
+            ignoredNotifPackages = prefs.getString(KEY_IGNORED_NOTIF_PKGS, "") ?: "",
+            realtimeMode = prefs.getBoolean(KEY_REALTIME_MODE, false)
         )
     }
 
@@ -66,6 +67,7 @@ class LocalMemoryStore(context: Context) {
             .putLong(KEY_PAUSE_TIMEOUT_MS, config.pauseTimeoutMs.coerceIn(1200L, 6000L))
             .putBoolean(KEY_SHAKE_ENABLED, config.shakeEnabled)
             .putString(KEY_IGNORED_NOTIF_PKGS, config.ignoredNotifPackages.trim())
+            .putBoolean(KEY_REALTIME_MODE, config.realtimeMode)
             .apply()
     }
 
@@ -151,6 +153,7 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_PAUSE_TIMEOUT_MS = "pause_timeout_ms"
         private const val KEY_SHAKE_ENABLED = "shake_enabled"
         private const val KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs"
+        private const val KEY_REALTIME_MODE = "realtime_mode"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"

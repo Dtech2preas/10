@@ -129,6 +129,15 @@
                 android:textSize="12sp" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipRealtime"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checkable="true"
+                android:text="Real-Time"
+                android:textSize="12sp" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipScreenshot"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"

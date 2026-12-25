@@ -44,7 +44,8 @@ data class AgentConfig(
     val speechPitch: Float = 0.94f,
     val pauseTimeoutMs: Long = 2600L,
     val shakeEnabled: Boolean = false,
-    val ignoredNotifPackages: String = ""
+    val ignoredNotifPackages: String = "",
+    val realtimeMode: Boolean = false
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

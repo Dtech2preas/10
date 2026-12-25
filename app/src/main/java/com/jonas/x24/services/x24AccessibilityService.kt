@@ -35,11 +35,25 @@ import kotlin.coroutines.resume
 class x24AccessibilityService : AccessibilityService() {
 
     companion object {
+        const val DEFAULT_MAX_NODES = 140
+
         @Volatile
         var instance: x24AccessibilityService? = null
 
         @Volatile
         var lastPackageName: String = ""
+
+        @Volatile
+        private var realtimeEnabled: Boolean = false
+
+        fun isRealtimeMode(): Boolean = realtimeEnabled
+
+        fun setRealtimeMode(enabled: Boolean) {
+            if (realtimeEnabled == enabled) return
+            realtimeEnabled = enabled
+            DiagnosticLog.log("ACCESS", "Real-Time screen watch -> ${if (enabled) "ON (60ms debounce + 250ms poll)" else "OFF (battery-saving)"}")
+            instance?.updateRealtimeLoop(enabled)
+        }
     }
 
     data class ScreenChangeEvent(
@@ -59,6 +73,8 @@ class x24AccessibilityService : AccessibilityService() {
     private var lastWatcherSnapshot: ScreenSnapshot? = null
     @Volatile
     private var lastObservedRevision: Long = 0L
+    @Volatile
+    private var lastActionTimeMs: Long = 0L
 
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
     private val watchExecutor = Executors.newSingleThreadScheduledExecutor()
@@ -66,6 +82,7 @@ class x24AccessibilityService : AccessibilityService() {
     private val changesLock = Any()
     private val screenRevision = AtomicLong(0L)
     private var pendingWatchFuture: ScheduledFuture<*>? = null
+    private var realtimePollFuture: ScheduledFuture<*>? = null
 
     private val eventCounter = AtomicLong(0L)
     private val changeSignal = Channel<Long>(Channel.CONFLATED)
@@ -75,12 +92,39 @@ class x24AccessibilityService : AccessibilityService() {
     private fun isIgnoredPackage(pkg: String?): Boolean =
         pkg.isNullOrBlank() || pkg == packageName || pkg == "com.android.systemui" || pkg == "unknown"
 
+    fun markActionCompleted() {
+        lastActionTimeMs = System.currentTimeMillis()
+    }
+
+    private fun updateRealtimeLoop(enabled: Boolean) {
+        try {
+            realtimePollFuture?.cancel(false)
+            realtimePollFuture = null
+            if (enabled && !watchExecutor.isShutdown) {
+                realtimePollFuture = watchExecutor.scheduleWithFixedDelay({
+                    try {
+                        recordWatcherSnapshotIfChanged()
+                    } catch (_: Exception) {
+                    }
+                }, 120L, 250L, TimeUnit.MILLISECONDS)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         DiagnosticLog.init(this)
-        DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE + continuous watcher ON)")
-        scheduleWatcherScan(300L)
+        val rt = try {
+            com.jonas.x24.agent.LocalMemoryStore(this).loadConfig().realtimeMode
+        } catch (_: Exception) {
+            false
+        }
+        realtimeEnabled = rt
+        DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE + watcher ON, realtime=$rt)")
+        scheduleWatcherScan(if (rt) 80L else 300L)
+        if (rt) updateRealtimeLoop(true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,8 +134,8 @@ class x24AccessibilityService : AccessibilityService() {
                 lastPackageName = pkg!!
                 val seq = eventCounter.incrementAndGet()
                 changeSignal.trySend(seq)
-                // Always-active debounced background watcher (0 LLM tokens!)
-                scheduleWatcherScan(320L)
+                // Always-active debounced background watcher (60ms in Real-Time Mode, 320ms normal)
+                scheduleWatcherScan(if (realtimeEnabled) 60L else 320L)
             }
         } catch (e: Exception) {
             DiagnosticLog.err("ACCESS", "onAccessibilityEvent ignored", e)
@@ -112,7 +156,7 @@ class x24AccessibilityService : AccessibilityService() {
     }
 
     private fun recordWatcherSnapshotIfChanged() {
-        val current = captureSnapshotInternal(maxNodes = 120, updateLastSnapshot = false)
+        val current = captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = false)
         if (isIgnoredPackage(current.packageName) || current.elements.isEmpty()) return
 
         val prev = lastWatcherSnapshot
@@ -188,6 +232,7 @@ class x24AccessibilityService : AccessibilityService() {
         super.onDestroy()
         DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
+        realtimePollFuture?.cancel(false)
         pendingWatchFuture?.cancel(false)
         watchExecutor.shutdownNow()
         screenshotExecutor.shutdownNow()
@@ -195,8 +240,8 @@ class x24AccessibilityService : AccessibilityService() {
 
     /**
      * Continuous event-driven watcher (0 LLM tokens while waiting!).
-     * FIRST checks if the always-active watcher already captured a change since the agent
-     * last observed the screen (fixes missing moves that happened while thinking!).
+     * FIRST checks if the always-active watcher already captured a fresh post-action change.
+     * Uses ultra-fast 80ms debounce / 220ms fallback when Real-Time Mode is active.
      */
     suspend fun waitForMeaningfulChange(
         timeoutSeconds: Int = 30,
@@ -204,24 +249,27 @@ class x24AccessibilityService : AccessibilityService() {
         watchText: String = ""
     ): Pair<Boolean, String> {
         val targetText = watchText.trim()
+        val freshCutoffMs = lastActionTimeMs - 150L
 
-        // 1. Instant catch-up: if something ALREADY changed since the agent last observed, return immediately!
+        // 1. Instant catch-up: only return events that occurred AFTER the last user/AI action (no stale 26s diffs!)
         if (targetText.isEmpty() && screenRevision.get() > lastObservedRevision) {
             val buffered = synchronized(changesLock) {
-                recentChanges.filter { it.seq > lastObservedRevision }.takeLast(3)
+                recentChanges.filter { it.seq > lastObservedRevision && it.timestampMs >= freshCutoffMs }.takeLast(3)
             }
             if (buffered.isNotEmpty()) {
+                // Refresh lastSnapshot so live #ids match the latest screen immediately
+                captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = true)
                 lastObservedRevision = screenRevision.get()
                 val now = System.currentTimeMillis()
                 val body = buffered.joinToString("\n") { ev ->
                     val ago = String.format(Locale.US, "%.1fs", ((now - ev.timestampMs).coerceAtLeast(0L)) / 1000.0)
-                    "[Already changed $ago ago in ${ev.appLabel}]\n${ev.diff}"
+                    "[Changed $ago ago in ${ev.appLabel}]\n${ev.diff}"
                 }
-                return true to body
+                return true to "$body\n(Live #ids updated — tap_element directly without calling read_screen.)"
             }
         }
 
-        val baseline = captureSnapshotInternal(maxNodes = 140, updateLastSnapshot = true)
+        val baseline = captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = true)
         val baseKeys = elementFingerprints(baseline, ignoreClocks)
         val baselineRev = screenRevision.get()
         lastObservedRevision = baselineRev
@@ -233,15 +281,15 @@ class x24AccessibilityService : AccessibilityService() {
         while (changeSignal.tryReceive().isSuccess) {}
 
         while (System.currentTimeMillis() < deadline) {
-            val remain = (deadline - System.currentTimeMillis()).coerceAtLeast(100L)
-            // Wake instantly on AccessibilityEvent, with 1.2s fallback check in case an app updates silently
-            withTimeoutOrNull(minOf(remain, 1200L)) {
+            val remain = (deadline - System.currentTimeMillis()).coerceAtLeast(80L)
+            val pollWaitMs = if (realtimeEnabled) 220L else 1200L
+            val debounceMs = if (realtimeEnabled) 80L else 260L
+            withTimeoutOrNull(minOf(remain, pollWaitMs)) {
                 changeSignal.receive()
             }
-            // Debounce so fast paired animations (e.g. piece move + move history scroll) merge into 1 diff
-            kotlinx.coroutines.delay(260L)
+            kotlinx.coroutines.delay(debounceMs)
 
-            val current = captureSnapshotInternal(maxNodes = 140, updateLastSnapshot = true)
+            val current = captureSnapshotInternal(maxNodes = DEFAULT_MAX_NODES, updateLastSnapshot = true)
             // Never trigger on Jarvis's own bubble/window or SystemUI
             if (isIgnoredPackage(current.packageName)) continue
 
@@ -272,7 +320,7 @@ class x24AccessibilityService : AccessibilityService() {
                     lastObservedRevision = screenRevision.get()
                     lastWatcherSnapshot = current
                     val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - startMs) / 1000.0)
-                    return true to "Screen changed after ${secs}s in ${current.appLabel} (${current.packageName}):\n$diff"
+                    return true to "Screen changed after ${secs}s in ${current.appLabel} (${current.packageName}):\n$diff\n(Live #ids updated — tap_element directly without calling read_screen.)"
                 }
             }
         }
@@ -284,7 +332,7 @@ class x24AccessibilityService : AccessibilityService() {
      * Returns either a compact diff vs the previous snapshot of the same app
      * (saves ~80-90% tokens during repeated reads!) or the full snapshot when forced/changed.
      */
-    fun captureSnapshotOrDiff(maxNodes: Int = 140, forceFull: Boolean = false): String {
+    fun captureSnapshotOrDiff(maxNodes: Int = DEFAULT_MAX_NODES, forceFull: Boolean = false): String {
         val prev = prevSnapshotForDiff
         val cur = captureSnapshotInternal(maxNodes, updateLastSnapshot = true)
         prevSnapshotForDiff = cur

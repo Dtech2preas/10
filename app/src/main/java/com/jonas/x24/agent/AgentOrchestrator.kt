@@ -93,10 +93,16 @@ class AgentOrchestrator(
                 AgentForegroundService.startOrUpdate(context, statusMsg)
 
                 val access = x24AccessibilityService.instance
+                if (access != null) {
+                    x24AccessibilityService.setRealtimeMode(config.realtimeMode)
+                }
                 val recentChanges = access?.peekRecentChangesForPrompt(maxItems = 3).orEmpty()
                 val screenSummary = when {
                     access == null -> "(Accessibility Service is disabled — screen layout unavailable.)"
-                    config.autoReadScreen -> access.captureSnapshotOrDiff(maxNodes = 85, forceFull = (step == 1))
+                    config.autoReadScreen -> access.captureSnapshotOrDiff(
+                        maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES,
+                        forceFull = (step == 1)
+                    )
                     else -> "(Screen auto-read is turned off.)"
                 }
                 lastSnapshot = access?.getLastSnapshot()

@@ -30,9 +30,21 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "Accessibility Service is off. Enable it in Jarvis -> Permissions.")
                 } else {
                     val forceFull = call.getBoolean("full", false)
-                    val out = access.captureSnapshotOrDiff(maxNodes = 140, forceFull = forceFull)
+                    val out = access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = forceFull)
                     ToolResult(call.id, call.name, true, out)
                 }
+            }
+
+            "set_realtime_mode" -> {
+                val enabled = call.getBoolean("enabled", true)
+                memory.saveConfig(memory.loadConfig().copy(realtimeMode = enabled))
+                x24AccessibilityService.setRealtimeMode(enabled)
+                ToolResult(
+                    call.id,
+                    call.name,
+                    true,
+                    if (enabled) "Real-Time screen watch ENABLED (60ms debounce + 250ms active scan)." else "Real-Time screen watch DISABLED (battery-saving event mode)."
+                )
             }
 
             "wait_for_change" -> {
@@ -82,8 +94,10 @@ class ToolRegistry(
                         if (snapBefore != null && elBefore != null) {
                             appMemory.autoLearnFromElement(snapBefore, elBefore)
                         }
-                        val settleMs = call.getInt("delay_ms", 280).coerceIn(80, 3000).toLong()
+                        val defaultDelay = if (x24AccessibilityService.isRealtimeMode()) 180 else 280
+                        val settleMs = call.getInt("delay_ms", defaultDelay).coerceIn(80, 3000).toLong()
                         delay(settleMs)
+                        access.markActionCompleted()
                     }
                     ToolResult(call.id, call.name, ok, msg)
                 }
@@ -95,7 +109,10 @@ class ToolRegistry(
                 } else {
                     val text = call.getString("text")
                     val ok = access.clickNodeByText(text)
-                    if (ok) delay(700)
+                    if (ok) {
+                        delay(if (x24AccessibilityService.isRealtimeMode()) 250 else 450)
+                        access.markActionCompleted()
+                    }
                     ToolResult(call.id, call.name, ok, if (ok) "Tapped \"$text\"." else "Could not find clickable \"$text\" on screen.")
                 }
             }
@@ -106,8 +123,11 @@ class ToolRegistry(
                 } else {
                     val x = call.getFloat("x")
                     val y = call.getFloat("y")
+                    val defaultDelay = if (x24AccessibilityService.isRealtimeMode()) 180 else 280
+                    val settleMs = call.getInt("delay_ms", defaultDelay).coerceIn(80, 3000).toLong()
                     access.tapCoords(x, y)
-                    delay(700)
+                    delay(settleMs)
+                    access.markActionCompleted()
                     ToolResult(call.id, call.name, true, "Tapped (${x.toInt()}, ${y.toInt()}).")
                 }
             }

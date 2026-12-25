@@ -235,7 +235,8 @@ class SettingsActivity : AppCompatActivity() {
             speechPitch = currentPitch(),
             pauseTimeoutMs = currentPauseMs(),
             shakeEnabled = swShake.isChecked,
-            ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty()
+            ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty(),
+            realtimeMode = cfg.realtimeMode
         )
 
         btnTestVoice.setOnClickListener {
