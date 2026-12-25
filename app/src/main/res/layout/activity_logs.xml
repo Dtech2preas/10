@@ -38,13 +38,15 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnRefreshLogs"
+            android:id="@+id/btnSaveLogsFile"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:text="Refresh"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="Save"
             android:textSize="11sp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             app:cornerRadius="10dp" />
@@ -52,10 +54,12 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnCopyAllLogs"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:text="Copy All"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="Copy"
             android:textSize="11sp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             app:cornerRadius="10dp" />
@@ -64,7 +68,9 @@
             android:id="@+id/btnClearLogs"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
             android:text="Clear"
             android:textSize="11sp"
             android:insetTop="0dp"
