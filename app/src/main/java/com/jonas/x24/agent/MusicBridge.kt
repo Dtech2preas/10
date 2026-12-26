@@ -26,7 +26,7 @@ data class MusicCommandResult(
  */
 object MusicBridge {
     const val MUSIC_PKG = "com.dtech.ourmusic"
-    const val MUSIC_SERVICE = "com.dtech.ourmusic.MusicService"
+    const val MUSIC_SERVICE = "com.example.musicdownloader.MusicService"
     const val ACTION_JARVIS_CMD = "com.dtech.ourmusic.JARVIS_CMD"
     const val ACTION_MUSIC_RESULT = "com.jonas.x24.MUSIC_RESULT"
 
@@ -66,6 +66,7 @@ object MusicBridge {
         }
 
         return try {
+            DiagnosticLog.log("MUSIC", "Dispatch $cmd '$query' -> $MUSIC_PKG/$MUSIC_SERVICE")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
