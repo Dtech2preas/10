@@ -154,6 +154,44 @@ object JarvisSession : AgentListener {
         if (!attachScreenshot && preloadedScreenshotBase64.isNullOrBlank()) {
             val ctx = appContextRef
             if (ctx != null) {
+                // Headless D-TECH Music shortcut ("play robbery", "queue ...", "play my favorites", "whats playing")
+                val lower = clean.lowercase().replace(Regex("[.!?,'\"]+"), "").trim()
+                val headlessCmd: Pair<String, String>? = when {
+                    lower in setOf("whats playing", "what is playing", "now playing", "what song is this") ->
+                        "now_playing" to ""
+                    lower in setOf("play my favorites", "play favorites", "play liked songs") ->
+                        "play_favorites" to ""
+                    lower in setOf("play shared queue", "play ldr queue", "open shared queue") ->
+                        "play_shared_queue" to ""
+                    lower.startsWith("queue ") && lower.length > 7 ->
+                        "queue" to clean.substringAfter(" ").trim()
+                    lower.startsWith("play ") && lower.length > 6 &&
+                        !lower.contains("chess") && !lower.contains("game") &&
+                        !lower.contains("the next") && !lower.contains("next move") &&
+                        !lower.contains("move") &&
+                        lower !in setOf("play music", "play", "play again", "play on", "play it", "play now") &&
+                        !Regex("^play\\s+[a-hkqrnb][a-h1-8x+=#-]{1,5}$").matches(lower) ->
+                        "play" to clean.substringAfter(" ").trim()
+                    else -> null
+                }
+                if (headlessCmd != null && MusicBridge.isInstalled(ctx)) {
+                    val (mCmd, mQuery) = headlessCmd
+                    DiagnosticLog.log("FAST", "Headless Music: $mCmd '$mQuery'")
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    scope.launch {
+                        val res = MusicBridge.sendCommand(ctx, mCmd, mQuery)
+                        if (res.ok) {
+                            postLocalAssistantMessage(res.message, speakIfEnabled = true)
+                        } else {
+                            // Graceful fallback to normal agent if older Music APK doesn't support bridge yet
+                            DiagnosticLog.log("MUSIC", "Bridge failed (${res.message}) -> falling back to agent")
+                            orchestrator.runTurn(clean, attachScreenshot = false, preloadedScreenshotBase64 = null)
+                        }
+                    }
+                    return
+                }
+
                 val quickReply = QuickCommands.tryHandle(
                     context = ctx,
                     rawText = clean,

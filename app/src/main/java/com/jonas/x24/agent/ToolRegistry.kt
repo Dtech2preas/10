@@ -493,6 +493,28 @@ class ToolRegistry(
                 ToolResult(call.id, call.name, ok, msg)
             }
 
+            // --- Headless D-TECH Music Bridge (zero screen takeover!) ---
+            "music_play" -> {
+                val res = MusicBridge.sendCommand(context, "play", call.getString("query"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_queue" -> {
+                val res = MusicBridge.sendCommand(context, "queue", call.getString("query"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_control" -> {
+                val action = call.getString("action", "now_playing").lowercase()
+                val res = MusicBridge.sendCommand(context, action)
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_now_playing" -> {
+                val res = MusicBridge.sendCommand(context, "now_playing")
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
             "set_alarm" -> {
                 val (ok, msg) = commands.setAlarm(call.getInt("hour", 7), call.getInt("minute", 0), call.getString("message", "Jarvis alarm"))
                 ToolResult(call.id, call.name, ok, msg)

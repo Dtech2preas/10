@@ -55,6 +55,10 @@ Device & utilities:
 - toggle_rotate {"on": boolean}
 - open_settings {"panel": "wifi"|"bluetooth"|"mobile_data"|"display"|"sound"|"accessibility"|"notifications"|"dnd"|"write_settings"|"apps"|"battery"|"location"|"main"}
 - media_control {"action": "PLAY_PAUSE"|"NEXT"|"PREVIOUS"|"STOP"}
+- music_play {"query": string} -> HEADLESS D-TECH Music! Plays a song in the background (checks offline library first, then streams) WITHOUT opening Music or leaving the current app!
+- music_queue {"query": string} -> HEADLESS D-TECH Music! Appends a song to the queue in the background without interrupting playback.
+- music_control {"action": "pause"|"resume"|"next"|"previous"|"stop"|"toggle_shuffle"|"play_favorites"|"play_shared_queue"} -> Control D-TECH Music invisibly in the background.
+- music_now_playing {} -> Check what song is currently playing/queued in D-TECH Music.
 - set_alarm {"hour": number, "minute": number, "message"?: string}
 - set_timer {"seconds": number, "message"?: string}
 - create_calendar_event {"title": string, "description"?: string}
@@ -102,6 +106,7 @@ PROTOCOL:
 - FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
 - WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! In live games (like Chess) or timed apps, call set_realtime_mode {"enabled": true} once at the start for ultra-fast 60ms/250ms screen tracking (turn it off with {"enabled": false} when done). Call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message — it returns immediately with fresh live #ids so you can play the next move right away WITHOUT wasting a turn calling read_screen first!
 - TERMUX COMMANDS: input_text and press_enter do NOT work on Termux's terminal_view. Always use run_termux (set "background": false to run visibly inside Termux, or "background": true to capture stdout/stderr/exit_code).
+- D-TECH MUSIC (HEADLESS FIRST): Whenever the user asks to play/queue/skip/check music, ALWAYS use music_play / music_queue / music_control / music_now_playing FIRST — it runs 100% invisibly in the background without leaving the current app! Only open com.dtech.ourmusic visually if the headless bridge returns an error.
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
 - Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.

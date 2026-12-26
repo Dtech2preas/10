@@ -51,6 +51,7 @@
 
     <queries>
         <package android:name="com.termux" />
+        <package android:name="com.dtech.ourmusic" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -170,6 +171,15 @@
         <receiver
             android:name=".agent.TermuxResultReceiver"
             android:exported="false" />
+
+        <!-- Receives headless playback results from D-TECH Music (com.dtech.ourmusic) -->
+        <receiver
+            android:name=".agent.MusicResultReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.jonas.x24.MUSIC_RESULT" />
+            </intent-filter>
+        </receiver>
 
         <!-- Fires scheduled AlarmManager reminders -->
         <receiver
