@@ -146,10 +146,12 @@ class AgentOrchestrator(
                 } else ""
 
                 val goalPrompt = GoalManager.formatForPrompt(context)
-                val baseNotes = memory.formatMemoryForPrompt()
-                val mergedNotes = if (goalPrompt.isNotBlank()) {
-                    if (baseNotes.isBlank()) goalPrompt else "$baseNotes\n\n$goalPrompt"
-                } else baseNotes
+                val brain = BrainStore.get(context)
+                brain.migrateLegacyNotesIfNeeded(memory)
+                val brainContext = brain.buildContextForTurn(activePkg, userText)
+                val mergedNotes = listOf(brainContext, goalPrompt)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
 
                 val response = client.step(
                     config = stepConfig,

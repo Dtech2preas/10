@@ -22,9 +22,10 @@ object SafetyGate {
         snapshot: ScreenSnapshot?,
         confirmSensitiveEnabled: Boolean
     ): ConfirmationRequest? {
+        // Strictly honor the Config "Confirm sensitive actions" toggle:
+        // when OFF, run EVERYTHING (including Termux, SMS, calls, replies) without asking!
+        if (!confirmSensitiveEnabled) return null
         return when (call.name) {
-            // Termux shell execution ALWAYS asks for explicit confirmation
-            // regardless of the general toggle.
             "run_termux" -> {
                 val cmd = call.getString("command")
                 val workDir = call.getString("workdir", "~")

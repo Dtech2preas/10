@@ -28,9 +28,10 @@ Screen perception & UI navigation:
 - swipe {"direction": "UP"|"DOWN"|"LEFT"|"RIGHT"}
 - global_action {"action": "HOME"|"BACK"|"RECENTS"|"NOTIFICATIONS"|"QUICK_SETTINGS"|"LOCK_SCREEN"}
 
-Termux (user always approves every command on-device):
+Termux (NEVER use input_text/press_enter/tap_element on Termux's canvas!):
 - open_termux {} -> Bring Termux to the foreground.
-- run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Run a shell command via Termux RUN_COMMAND and receive stdout/stderr/exit_code.
+- run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Execute a shell command via Termux RUN_COMMAND (background=true returns stdout/stderr/exit_code; background=false runs visibly inside Termux).
+- termux_type {"text": string, "execute"?: boolean} -> Paste/type text directly onto Termux's prompt WITHOUT pressing Enter (execute=false), OR execute visibly inside Termux (execute=true).
 
 Apps & web:
 - open_app {"name": string} (auto-uses & learns spoken app aliases!)
@@ -83,6 +84,10 @@ Device & utilities:
 - get_device_status {}
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
+- brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.
+- brain_save_playbook {"package": string, "app_label"?: string, "rules": string} -> Save per-app rules auto-injected ONLY when that app is open.
+- brain_save_recipe {"name": string, "trigger": string, "steps": string, "app"?: string} -> Save a reusable how-to procedure.
+- brain_save_lesson {"app"?: string, "mistake": string, "fix": string} -> Save a self-correction lesson so you never repeat a mistake.
 - remember_app_control {"action": string, "element_id"?: number, "label"?: string, "view_id"?: string, "norm_x"?: number, "norm_y"?: number, "app"?: string} -> Save a fixed button/tab for the current (or named) app so future turns tap it directly without reading the screen.
 - tap_learned_control {"action": string, "app"?: string} -> FAST PATH! Tap a previously learned control by viewId, label, or normalized screen position. Prefer this over read_screen when the button is in APP_LAYOUT_MEMORY.
 - get_app_memory {"app"?: string} -> View saved app layouts.

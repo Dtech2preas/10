@@ -1,0 +1,570 @@
+package com.jonas.x24.agent
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+
+data class BrainPlaybook(
+    val packageName: String,
+    val appLabel: String,
+    val rules: String,
+    val updatedAt: Long
+)
+
+data class BrainFact(
+    val id: Long,
+    val category: String,
+    val content: String,
+    val tags: String,
+    val updatedAt: Long
+)
+
+data class BrainRecipe(
+    val id: Long,
+    val name: String,
+    val triggerText: String,
+    val steps: String,
+    val appPkg: String,
+    val updatedAt: Long
+)
+
+data class BrainLesson(
+    val id: Long,
+    val appPkg: String,
+    val mistake: String,
+    val fix: String,
+    val updatedAt: Long
+)
+
+/**
+ * Dedicated local SQLite Brain for Jarvis (100% offline, selective recall).
+ * Splits knowledge into 4 focused compartments so Jarvis only loads the exact
+ * rules/facts/recipes/lessons relevant to the current app and request — keeping
+ * token cost tiny and making app-specific instructions impossible to ignore.
+ */
+class BrainStore private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    private val appCtx = context.applicationContext
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS app_playbooks (
+                package_name TEXT PRIMARY KEY,
+                app_label TEXT NOT NULL,
+                rules TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS facts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tags TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS recipes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                trigger_text TEXT NOT NULL,
+                steps TEXT NOT NULL,
+                app_pkg TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS lessons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_pkg TEXT NOT NULL,
+                mistake TEXT NOT NULL,
+                fix TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        seedDefaultPlaybooks(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        onCreate(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        seedDefaultPlaybooks(db)
+    }
+
+    private fun seedDefaultPlaybooks(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        val defaults = listOf(
+            Triple(
+                "com.termux",
+                "Termux",
+                "CRITICAL: Termux renders a custom canvas (terminal_view), NOT an Android EditText! " +
+                    "NEVER call input_text, press_enter, or tap_element on terminal_view, and NEVER tell the user to tap the terminal. " +
+                    "To RUN a command: call run_termux {\"command\":\"...\",\"background\":true} (or background:false to show visibly inside Termux). " +
+                    "To PASTE/TYPE text onto the prompt WITHOUT pressing Enter: call termux_type {\"text\":\"...\",\"execute\":false}."
+            ),
+            Triple(
+                "com.dtech.ourmusic",
+                "D-TECH Music",
+                "Already controlled 100% headlessly via music_play, music_queue, music_control, music_sleep_timer, music_seek, music_playlist, music_radio, music_custom_mix, music_lyrics, music_download, music_shared_queue. " +
+                    "NEVER call open_app(\"com.dtech.ourmusic\") just to confirm playback!"
+            ),
+            Triple(
+                "com.chess",
+                "Chess",
+                "Always enable set_realtime_mode {\"enabled\":true} for live games (turn OFF when done). " +
+                    "For EVERY move, use tap_sequence([\"Piece on sq\", \"target sq\"]) — NEVER tap an empty destination square alone! " +
+                    "Verify the move appeared in [Post-tap diff] / whiteMoveText BEFORE claiming it is on the board. " +
+                    "Call wait_for_change {\"timeout_seconds\":60,\"ignore_clocks\":true} after a verified move."
+            ),
+            Triple(
+                "com.dtech.quizzes",
+                "D-TECH QUIZZES",
+                "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true) and scroll DOWN to reveal explanations and answer values."
+            )
+        )
+        for ((pkg, label, rules) in defaults) {
+            val cv = ContentValues().apply {
+                put("package_name", pkg)
+                put("app_label", label)
+                put("rules", rules)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("app_playbooks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    fun migrateLegacyNotesIfNeeded(memory: LocalMemoryStore) {
+        val prefs = appCtx.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_MIGRATED_NOTES, false)) return
+        val existing = memory.getMemoryNotes()
+        for (n in existing) {
+            if (n.isNotBlank()) addFact(n, "user", "migrated")
+        }
+        prefs.edit().putBoolean(KEY_MIGRATED_NOTES, true).apply()
+    }
+
+    // --- Playbooks ---
+
+    fun getPlaybook(packageName: String): BrainPlaybook? {
+        if (packageName.isBlank()) return null
+        readableDatabase.rawQuery(
+            "SELECT package_name, app_label, rules, updated_at FROM app_playbooks WHERE package_name = ?",
+            arrayOf(packageName.trim())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return BrainPlaybook(c.getString(0), c.getString(1), c.getString(2), c.getLong(3))
+            }
+        }
+        return null
+    }
+
+    fun listPlaybooks(): List<BrainPlaybook> {
+        val out = mutableListOf<BrainPlaybook>()
+        readableDatabase.rawQuery(
+            "SELECT package_name, app_label, rules, updated_at FROM app_playbooks ORDER BY app_label COLLATE NOCASE",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(BrainPlaybook(c.getString(0), c.getString(1), c.getString(2), c.getLong(3)))
+            }
+        }
+        return out
+    }
+
+    fun upsertPlaybook(packageName: String, appLabel: String, rules: String): Boolean {
+        val pkg = packageName.trim()
+        val r = rules.trim()
+        if (pkg.isEmpty() || r.isEmpty()) return false
+        val cv = ContentValues().apply {
+            put("package_name", pkg)
+            put("app_label", appLabel.trim().ifBlank { pkg })
+            put("rules", r)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertWithOnConflict("app_playbooks", null, cv, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+    }
+
+    fun deletePlaybook(packageName: String): Boolean =
+        writableDatabase.delete("app_playbooks", "package_name = ?", arrayOf(packageName.trim())) > 0
+
+    // --- Facts ---
+
+    fun addFact(content: String, category: String = "general", tags: String = ""): Long {
+        val clean = content.trim()
+        if (clean.isEmpty()) return -1L
+        readableDatabase.rawQuery(
+            "SELECT id FROM facts WHERE lower(content) = lower(?) LIMIT 1",
+            arrayOf(clean)
+        ).use { c ->
+            if (c.moveToFirst()) return c.getLong(0)
+        }
+        val cv = ContentValues().apply {
+            put("category", category.trim().lowercase().ifBlank { "general" })
+            put("content", clean)
+            put("tags", tags.trim().lowercase())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("facts", null, cv)
+    }
+
+    fun updateFact(id: Long, content: String, category: String, tags: String): Boolean {
+        val cv = ContentValues().apply {
+            put("category", category.trim().lowercase().ifBlank { "general" })
+            put("content", content.trim())
+            put("tags", tags.trim().lowercase())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("facts", cv, "id = ?", arrayOf(id.toString())) > 0
+    }
+
+    fun listFacts(limit: Int = 200): List<BrainFact> {
+        val out = mutableListOf<BrainFact>()
+        readableDatabase.rawQuery(
+            "SELECT id, category, content, tags, updated_at FROM facts ORDER BY updated_at DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(BrainFact(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4)))
+            }
+        }
+        return out
+    }
+
+    fun deleteFact(id: Long): Boolean =
+        writableDatabase.delete("facts", "id = ?", arrayOf(id.toString())) > 0
+
+    // --- Recipes ---
+
+    fun addRecipe(name: String, triggerText: String, steps: String, appPkg: String = ""): Long {
+        val n = name.trim()
+        val s = steps.trim()
+        if (n.isEmpty() || s.isEmpty()) return -1L
+        val cv = ContentValues().apply {
+            put("name", n)
+            put("trigger_text", triggerText.trim())
+            put("steps", s)
+            put("app_pkg", appPkg.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("recipes", null, cv)
+    }
+
+    fun updateRecipe(id: Long, name: String, triggerText: String, steps: String, appPkg: String): Boolean {
+        val cv = ContentValues().apply {
+            put("name", name.trim())
+            put("trigger_text", triggerText.trim())
+            put("steps", steps.trim())
+            put("app_pkg", appPkg.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("recipes", cv, "id = ?", arrayOf(id.toString())) > 0
+    }
+
+    fun listRecipes(limit: Int = 100): List<BrainRecipe> {
+        val out = mutableListOf<BrainRecipe>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, trigger_text, steps, app_pkg, updated_at FROM recipes ORDER BY updated_at DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(BrainRecipe(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getLong(5)))
+            }
+        }
+        return out
+    }
+
+    fun deleteRecipe(id: Long): Boolean =
+        writableDatabase.delete("recipes", "id = ?", arrayOf(id.toString())) > 0
+
+    // --- Lessons ---
+
+    fun addLesson(appPkg: String, mistake: String, fix: String): Long {
+        val m = mistake.trim()
+        val fx = fix.trim()
+        if (m.isEmpty() || fx.isEmpty()) return -1L
+        readableDatabase.rawQuery(
+            "SELECT id FROM lessons WHERE lower(app_pkg) = lower(?) AND lower(mistake) = lower(?) LIMIT 1",
+            arrayOf(appPkg.trim(), m)
+        ).use { c ->
+            if (c.moveToFirst()) return c.getLong(0)
+        }
+        val cv = ContentValues().apply {
+            put("app_pkg", appPkg.trim())
+            put("mistake", m)
+            put("fix", fx)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("lessons", null, cv)
+    }
+
+    fun listLessons(limit: Int = 100): List<BrainLesson> {
+        val out = mutableListOf<BrainLesson>()
+        readableDatabase.rawQuery(
+            "SELECT id, app_pkg, mistake, fix, updated_at FROM lessons ORDER BY updated_at DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(BrainLesson(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4)))
+            }
+        }
+        return out
+    }
+
+    fun deleteLesson(id: Long): Boolean =
+        writableDatabase.delete("lessons", "id = ?", arrayOf(id.toString())) > 0
+
+    // --- Selective Context Recall ---
+
+    private fun extractKeywords(text: String): Set<String> =
+        text.lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), " ")
+            .split(" ")
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .toSet()
+
+    private fun scoreMatch(haystack: String, keywords: Set<String>, activePkg: String, itemPkg: String): Int {
+        var score = 0
+        val low = haystack.lowercase()
+        if (activePkg.isNotBlank() && itemPkg.isNotBlank() && activePkg.equals(itemPkg, ignoreCase = true)) {
+            score += 10
+        }
+        for (kw in keywords) {
+            if (low.contains(kw)) score += 3
+        }
+        return score
+    }
+
+    /**
+     * Builds a tiny, laser-focused context block for the CURRENT turn only:
+     * active app playbook + top matching facts/recipes/lessons.
+     */
+    fun buildContextForTurn(activePkg: String, userText: String): String {
+        val sb = StringBuilder()
+        val keywords = extractKeywords(userText)
+
+        // 1. Active app playbook (ALWAYS included when matching app is open OR named in userText!)
+        val matchedPlaybooks = LinkedHashMap<String, BrainPlaybook>()
+        getPlaybook(activePkg)?.let { matchedPlaybooks[it.packageName] = it }
+        if (keywords.isNotEmpty()) {
+            for (pb in listPlaybooks()) {
+                if (pb.packageName in matchedPlaybooks) continue
+                val lblLow = pb.appLabel.lowercase()
+                val shortPkg = pb.packageName.substringAfterLast('.').lowercase()
+                if (keywords.any { kw -> kw.length >= 4 && (lblLow.contains(kw) || shortPkg.contains(kw)) }) {
+                    matchedPlaybooks[pb.packageName] = pb
+                }
+            }
+        }
+        if (matchedPlaybooks.isNotEmpty()) {
+            sb.append("ACTIVE_APP_PLAYBOOK:\n")
+            for (pb in matchedPlaybooks.values.take(2)) {
+                sb.append("• [${pb.appLabel} / ${pb.packageName}]: ${pb.rules}\n")
+            }
+        }
+
+        // 2. Top relevant facts (max 6)
+        val topFacts = listFacts(200)
+            .map { f ->
+                val sc = scoreMatch("${f.category} ${f.tags} ${f.content}", keywords, activePkg, f.tags)
+                f to sc
+            }
+            .sortedWith(compareByDescending<Pair<BrainFact, Int>> { it.second }.thenByDescending { it.first.updatedAt })
+            .filter { it.second > 0 || it.first.category in setOf("user", "core") }
+            .take(6)
+            .map { it.first }
+        if (topFacts.isNotEmpty()) {
+            sb.append("RELEVANT_FACTS:\n")
+            topFacts.forEach { f -> sb.append("• [${f.category}] ${f.content}\n") }
+        }
+
+        // 3. Top relevant recipes (max 3)
+        val topRecipes = listRecipes(100)
+            .map { r -> r to scoreMatch("${r.name} ${r.triggerText} ${r.steps} ${r.appPkg}", keywords, activePkg, r.appPkg) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(3)
+            .map { it.first }
+        if (topRecipes.isNotEmpty()) {
+            sb.append("RELEVANT_RECIPES:\n")
+            topRecipes.forEach { r -> sb.append("• ${r.name}: ${r.steps}\n") }
+        }
+
+        // 4. Top relevant lessons (max 4)
+        val topLessons = listLessons(100)
+            .map { l -> l to scoreMatch("${l.appPkg} ${l.mistake} ${l.fix}", keywords, activePkg, l.appPkg) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(4)
+            .map { it.first }
+        if (topLessons.isNotEmpty()) {
+            sb.append("LESSONS_LEARNED:\n")
+            topLessons.forEach { l -> sb.append("• Avoid: ${l.mistake} -> Do: ${l.fix}\n") }
+        }
+
+        return sb.toString().trim()
+    }
+
+    fun search(query: String): String {
+        val kws = extractKeywords(query)
+        val qLow = query.trim().lowercase()
+        val sb = StringBuilder()
+        fun matches(hay: String): Boolean {
+            val h = hay.lowercase()
+            return qLow.isBlank() || h.contains(qLow) || (kws.isNotEmpty() && kws.any { h.contains(it) })
+        }
+        val pbs = listPlaybooks().filter { matches("${it.packageName} ${it.appLabel} ${it.rules}") }
+        if (pbs.isNotEmpty()) {
+            sb.append("Playbooks:\n")
+            pbs.take(5).forEach { sb.append("- [${it.packageName}] ${it.appLabel}: ${it.rules}\n") }
+        }
+        val fs = listFacts(200).filter { matches("${it.category} ${it.tags} ${it.content}") }
+        if (fs.isNotEmpty()) {
+            sb.append("Facts:\n")
+            fs.take(10).forEach { sb.append("- #${it.id} [${it.category}] ${it.content}\n") }
+        }
+        val rs = listRecipes(100).filter { matches("${it.name} ${it.triggerText} ${it.steps} ${it.appPkg}") }
+        if (rs.isNotEmpty()) {
+            sb.append("Recipes:\n")
+            rs.take(6).forEach { sb.append("- #${it.id} ${it.name}: ${it.steps}\n") }
+        }
+        val ls = listLessons(100).filter { matches("${it.appPkg} ${it.mistake} ${it.fix}") }
+        if (ls.isNotEmpty()) {
+            sb.append("Lessons:\n")
+            ls.take(6).forEach { sb.append("- #${it.id} [${it.appPkg}] ${it.mistake} -> ${it.fix}\n") }
+        }
+        return sb.toString().trim().ifEmpty { "No brain entries matched \"$query\"." }
+    }
+
+    fun getCountsSummary(): String =
+        "${listPlaybooks().size} playbooks · ${listFacts(500).size} facts · ${listRecipes(200).size} recipes · ${listLessons(200).size} lessons"
+
+    // --- Backup / Restore ---
+
+    fun exportToJsonObject(): JsonObject = JsonObject().apply {
+        add("playbooks", JsonArray().apply {
+            listPlaybooks().forEach { p ->
+                add(JsonObject().apply {
+                    addProperty("package_name", p.packageName)
+                    addProperty("app_label", p.appLabel)
+                    addProperty("rules", p.rules)
+                })
+            }
+        })
+        add("facts", JsonArray().apply {
+            listFacts(1000).forEach { f ->
+                add(JsonObject().apply {
+                    addProperty("category", f.category)
+                    addProperty("content", f.content)
+                    addProperty("tags", f.tags)
+                })
+            }
+        })
+        add("recipes", JsonArray().apply {
+            listRecipes(500).forEach { r ->
+                add(JsonObject().apply {
+                    addProperty("name", r.name)
+                    addProperty("trigger_text", r.triggerText)
+                    addProperty("steps", r.steps)
+                    addProperty("app_pkg", r.appPkg)
+                })
+            }
+        })
+        add("lessons", JsonArray().apply {
+            listLessons(500).forEach { l ->
+                add(JsonObject().apply {
+                    addProperty("app_pkg", l.appPkg)
+                    addProperty("mistake", l.mistake)
+                    addProperty("fix", l.fix)
+                })
+            }
+        })
+    }
+
+    fun importFromJsonObject(obj: JsonObject): Int {
+        var added = 0
+        if (obj.has("playbooks") && obj.get("playbooks").isJsonArray) {
+            for (el in obj.getAsJsonArray("playbooks")) {
+                val o = el.asJsonObject
+                if (upsertPlaybook(
+                        o.get("package_name")?.asString.orEmpty(),
+                        o.get("app_label")?.asString.orEmpty(),
+                        o.get("rules")?.asString.orEmpty()
+                    )
+                ) added++
+            }
+        }
+        if (obj.has("facts") && obj.get("facts").isJsonArray) {
+            for (el in obj.getAsJsonArray("facts")) {
+                val o = el.asJsonObject
+                if (addFact(
+                        o.get("content")?.asString.orEmpty(),
+                        o.get("category")?.asString ?: "general",
+                        o.get("tags")?.asString.orEmpty()
+                    ) != -1L
+                ) added++
+            }
+        }
+        if (obj.has("recipes") && obj.get("recipes").isJsonArray) {
+            for (el in obj.getAsJsonArray("recipes")) {
+                val o = el.asJsonObject
+                if (addRecipe(
+                        o.get("name")?.asString.orEmpty(),
+                        o.get("trigger_text")?.asString.orEmpty(),
+                        o.get("steps")?.asString.orEmpty(),
+                        o.get("app_pkg")?.asString.orEmpty()
+                    ) != -1L
+                ) added++
+            }
+        }
+        if (obj.has("lessons") && obj.get("lessons").isJsonArray) {
+            for (el in obj.getAsJsonArray("lessons")) {
+                val o = el.asJsonObject
+                if (addLesson(
+                        o.get("app_pkg")?.asString.orEmpty(),
+                        o.get("mistake")?.asString.orEmpty(),
+                        o.get("fix")?.asString.orEmpty()
+                    ) != -1L
+                ) added++
+            }
+        }
+        return added
+    }
+
+    companion object {
+        private const val DB_NAME = "jarvis_brain.db"
+        private const val DB_VERSION = 1
+        private const val META_PREFS = "jarvis_brain_meta"
+        private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
+
+        private val STOP_WORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "have", "what", "when",
+            "where", "your", "just", "into", "can", "you", "now", "are", "was", "but",
+            "not", "all", "any", "how", "why", "will", "should", "could", "would"
+        )
+
+        @Volatile
+        private var instance: BrainStore? = null
+
+        fun get(context: Context): BrainStore {
+            return instance ?: synchronized(this) {
+                instance ?: BrainStore(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

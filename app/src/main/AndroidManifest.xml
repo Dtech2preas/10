@@ -110,6 +110,11 @@
             android:exported="false"
             android:label="Jarvis Logs" />
 
+        <activity
+            android:name=".BrainActivity"
+            android:exported="false"
+            android:label="Jarvis Brain" />
+
         <!-- Visible foreground service while an agent loop is actively running -->
         <service
             android:name=".services.AgentForegroundService"

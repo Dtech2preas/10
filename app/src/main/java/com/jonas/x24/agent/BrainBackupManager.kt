@@ -22,14 +22,15 @@ object BrainBackupManager {
 
     fun buildBackupJson(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore): String {
         val payload = mapOf(
-            "version" to 3,
+            "version" to 4,
             "exported_at" to System.currentTimeMillis(),
             "memory_notes" to memory.getMemoryNotes(),
             "app_layouts" to appMemory.getAllSnapshot(),
             "app_flows" to appMemory.getAllFlowsSnapshot(),
             "app_aliases" to appMemory.getAllAliasesSnapshot(),
             "routines" to RoutinesManager(context).loadAll(),
-            "termux_workflows" to memory.getTermuxWorkflows()
+            "termux_workflows" to memory.getTermuxWorkflows(),
+            "brain_db" to BrainStore.get(context).exportToJsonObject()
         )
         return gson.toJson(payload)
     }
@@ -148,8 +149,12 @@ object BrainBackupManager {
                     memory.saveTermuxWorkflow(k, v.asString)
                 }
             }
-            DiagnosticLog.log("MEM", "Imported backup: $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows")
-            true to "Restored $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows."
+            var brainAdded = 0
+            if (root.has("brain_db") && root.get("brain_db").isJsonObject) {
+                brainAdded = BrainStore.get(context).importFromJsonObject(root.getAsJsonObject("brain_db"))
+            }
+            DiagnosticLog.log("MEM", "Imported backup: $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows, $brainAdded brain entries")
+            true to "Restored $notesAdded notes, $layoutsMerged layouts, $flowsMerged flows, $brainAdded brain entries."
         } catch (e: Exception) {
             false to "Invalid backup JSON: ${e.message}"
         }

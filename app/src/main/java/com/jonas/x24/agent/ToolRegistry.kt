@@ -231,8 +231,23 @@ class ToolRegistry(
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else {
+                    val curPkg = access.getCurrentPackageName()
                     val text = call.getString("text")
-                    if (text.isEmpty()) {
+                    if (curPkg == TermuxBridge.TERMUX_PACKAGE) {
+                        BrainStore.get(context).addLesson(
+                            TermuxBridge.TERMUX_PACKAGE,
+                            "Called input_text inside Termux",
+                            "Termux has NO EditText canvas — use run_termux (to execute) or termux_type {\"text\":\"...\",\"execute\":false} (to paste/type without Enter)."
+                        )
+                        ToolResult(
+                            call.id,
+                            call.name,
+                            false,
+                            "BLOCKED (Termux has NO EditText!): NEVER call input_text in Termux. " +
+                                "To RUN \"$text\": call run_termux {\"command\":\"$text\",\"background\":true}. " +
+                                "To PASTE/TYPE \"$text\" onto the prompt WITHOUT Enter: call termux_type {\"text\":\"$text\",\"execute\":false}."
+                        )
+                    } else if (text.isEmpty()) {
                         ToolResult(call.id, call.name, false, "Missing 'text' arg for input_text.")
                     } else {
                         val elId = call.getInt("id", -1).takeIf { it > 0 }
@@ -246,6 +261,13 @@ class ToolRegistry(
             "press_enter" -> {
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
+                } else if (access.getCurrentPackageName() == TermuxBridge.TERMUX_PACKAGE) {
+                    ToolResult(
+                        call.id,
+                        call.name,
+                        false,
+                        "BLOCKED (Termux has NO EditText Enter!): Use run_termux {\"command\":\"...\",\"background\":false} to run visibly inside Termux, or termux_type {\"text\":\"...\",\"execute\":true}."
+                    )
                 } else {
                     val ok = access.pressEnterOrSubmit()
                     if (ok) delay(700)
@@ -307,6 +329,45 @@ class ToolRegistry(
                 val workDir = call.getString("workdir", TermuxBridge.TERMUX_HOME)
                 val bg = if (call.args.has("background")) call.getBoolean("background", true) else true
                 termux.runCommand(call.id, command, workDir, bg)
+            }
+
+            "termux_type" -> {
+                val text = call.getString("text")
+                val execute = call.getBoolean("execute", false)
+                if (text.isEmpty()) {
+                    ToolResult(call.id, call.name, false, "Missing 'text' arg for termux_type.")
+                } else if (execute) {
+                    termux.runCommand(call.id, text, TermuxBridge.TERMUX_HOME, background = false)
+                } else {
+                    // Paste/type text directly into Termux prompt WITHOUT pressing Enter
+                    if (access == null) {
+                        commands.clipboardSet(text)
+                        ToolResult(call.id, call.name, false, "Copied \"$text\" to clipboard, but Accessibility is OFF so I couldn't tap Paste in Termux.")
+                    } else {
+                        if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
+                            termux.openTermux()
+                            delay(1000)
+                        }
+                        commands.clipboardSet(text)
+                        delay(150)
+                        val dm = context.resources.displayMetrics
+                        access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.35f)
+                        delay(550)
+                        val pasted = access.clickNodeByText("Paste")
+                        if (!pasted) {
+                            // Try one more time after context menu settles
+                            delay(300)
+                            val pastedRetry = access.clickNodeByText("Paste")
+                            if (pastedRetry) {
+                                ToolResult(call.id, call.name, true, "Pasted \"$text\" onto Termux prompt (not executed).")
+                            } else {
+                                ToolResult(call.id, call.name, false, "Copied \"$text\" to clipboard and long-pressed Termux, but couldn't find 'Paste'. Try run_termux if you want to execute it.")
+                            }
+                        } else {
+                            ToolResult(call.id, call.name, true, "Pasted \"$text\" onto Termux prompt (not executed).")
+                        }
+                    }
+                }
             }
 
             // --- Apps & Web ---
@@ -533,12 +594,14 @@ class ToolRegistry(
             // --- Headless D-TECH Music Bridge (zero screen takeover!) ---
             "music_play" -> {
                 val res = MusicBridge.sendCommand(context, "play", call.getString("query"))
-                ToolResult(call.id, call.name, res.ok, res.message)
+                val msg = if (res.ok) "${res.message} (Already playing headlessly — do NOT call open_app to verify.)" else res.message
+                ToolResult(call.id, call.name, res.ok, msg)
             }
 
             "music_queue" -> {
                 val res = MusicBridge.sendCommand(context, "queue", call.getString("query"))
-                ToolResult(call.id, call.name, res.ok, res.message)
+                val msg = if (res.ok) "${res.message} (Executed headlessly — do NOT call open_app to verify.)" else res.message
+                ToolResult(call.id, call.name, res.ok, msg)
             }
 
             "music_control" -> {
@@ -551,7 +614,8 @@ class ToolRegistry(
                     else -> action to call.getString("query")
                 }
                 val res = MusicBridge.sendCommand(context, mapped.first, mapped.second)
-                ToolResult(call.id, call.name, res.ok, res.message)
+                val msg = if (res.ok) "${res.message} (Executed headlessly — do NOT call open_app to verify.)" else res.message
+                ToolResult(call.id, call.name, res.ok, msg)
             }
 
             "music_now_playing" -> {
@@ -673,8 +737,66 @@ class ToolRegistry(
             "remember_note" -> {
                 val note = call.getString("note")
                 val added = memory.addMemoryNote(note)
+                BrainStore.get(context).addFact(note, "user", "")
                 if (added) BrainBackupManager.autoBackup(context, memory, appMemory)
                 ToolResult(call.id, call.name, true, if (added) "Saved memory note: $note" else "Note already saved or empty.")
+            }
+
+            // --- Dedicated SQLite Brain (selective recall) ---
+            "brain_remember" -> {
+                val content = call.getString("content").ifBlank { call.getString("note") }
+                val cat = call.getString("category", "general")
+                val tags = call.getString("tags")
+                val id = BrainStore.get(context).addFact(content, cat, tags)
+                if (id > 0) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, id > 0, if (id > 0) "Saved brain fact #$id [$cat]: $content" else "Empty fact.")
+            }
+
+            "brain_search" -> {
+                val q = call.getString("query")
+                ToolResult(call.id, call.name, true, BrainStore.get(context).search(q))
+            }
+
+            "brain_forget" -> {
+                val table = call.getString("table", "facts").lowercase()
+                val id = call.getInt("id", -1).toLong()
+                val pkg = call.getString("package")
+                val ok = when (table) {
+                    "playbooks", "playbook" -> BrainStore.get(context).deletePlaybook(pkg)
+                    "recipes", "recipe" -> BrainStore.get(context).deleteRecipe(id)
+                    "lessons", "lesson" -> BrainStore.get(context).deleteLesson(id)
+                    else -> BrainStore.get(context).deleteFact(id)
+                }
+                if (ok) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, ok, if (ok) "Removed from $table." else "Entry not found.")
+            }
+
+            "brain_save_playbook" -> {
+                val pkg = call.getString("package").ifBlank { access?.getCurrentPackageName().orEmpty() }
+                val label = call.getString("app_label").ifBlank { pkg }
+                val rules = call.getString("rules")
+                val ok = BrainStore.get(context).upsertPlaybook(pkg, label, rules)
+                if (ok) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, ok, if (ok) "Saved playbook for $label ($pkg)." else "Missing package or rules.")
+            }
+
+            "brain_save_recipe" -> {
+                val name = call.getString("name")
+                val trigger = call.getString("trigger")
+                val steps = call.getString("steps")
+                val app = call.getString("app").ifBlank { access?.getCurrentPackageName().orEmpty() }
+                val id = BrainStore.get(context).addRecipe(name, trigger, steps, app)
+                if (id > 0) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, id > 0, if (id > 0) "Saved recipe #$id: $name" else "Missing name or steps.")
+            }
+
+            "brain_save_lesson" -> {
+                val app = call.getString("app").ifBlank { access?.getCurrentPackageName().orEmpty() }
+                val mistake = call.getString("mistake")
+                val fix = call.getString("fix")
+                val id = BrainStore.get(context).addLesson(app, mistake, fix)
+                if (id > 0) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, id > 0, if (id > 0) "Saved lesson #$id for $app." else "Missing mistake or fix.")
             }
 
             // --- Learned App Layouts (fast path without re-reading screen) ---
@@ -729,6 +851,14 @@ class ToolRegistry(
                         val appOrPkg = call.getString("app")
                             .ifBlank { call.getString("package") }
                             .ifBlank { access.getCurrentPackageName() }
+                        if (appOrPkg == TermuxBridge.TERMUX_PACKAGE && action.contains("terminal", ignoreCase = true)) {
+                            return ToolResult(
+                                call.id,
+                                call.name,
+                                false,
+                                "BLOCKED: Do NOT tap Termux's terminal_view canvas. Use run_termux (to execute) or termux_type {\"text\":\"...\",\"execute\":false} (to paste without Enter)."
+                            )
+                        }
                         val found = appMemory.findControl(appOrPkg, action)
                         if (found == null) {
                             ToolResult(call.id, call.name, false, "No learned control '$action' for '$appOrPkg'. Call read_screen and save it with remember_app_control.")

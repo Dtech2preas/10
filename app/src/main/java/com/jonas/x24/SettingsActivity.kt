@@ -385,6 +385,10 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Learned app layouts cleared.", Toast.LENGTH_SHORT).show()
         }
 
+        findViewById<Button>(R.id.btnOpenBrain).setOnClickListener {
+            startActivity(android.content.Intent(this, BrainActivity::class.java))
+        }
+
         findViewById<Button>(R.id.btnExportBrain).setOnClickListener {
             val (_, msg) = BrainBackupManager.exportToPublicDocuments(this, memory, appMemory)
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
