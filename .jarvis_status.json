@@ -1,17 +1,16 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.1-jarvis (code 27)",
-  "latest_commit": "31ac610",
+  "version": "3.8.3-jarvis (code 29)",
+  "latest_commit": "3df9d73",
   "repo": "Dtech2preas/10",
   "branch": "x24-android-assistant-12186889678422729937",
-  "ci_status": "success",
-  "current_goal": "Plain Termux agy sessions (no tmux), 'run the termux session <name>' voice dialogue with auto-mic + silence memo briefing.",
+  "ci_status": "building",
+  "current_goal": "Multi-window Termux/Gboard Enter submission (pressTermuxEnter + clickNodeByTextAnyWindow), ignore IME/Gboard as app switches, honest agy_send verification with retry, and handle termux_type('\\n').",
   "next_steps": [
-    "Install Jarvis-v3.8.1-signed.apk",
-    "Test saying 'run the termux session jarvis' and either speaking or staying silent to hear the memo",
-    "Add more project sessions (e.g. music -> ~/Mus)"
+    "Install Jarvis-v3.8.3-signed.apk",
+    "Test 'tell jarvis ...' / agy_send in plain Termux and verify auto-Enter submits cleanly"
   ],
   "known_bugs": [],
-  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.1-signed.apk",
-  "updated_at": "2026-12-27T10:57:00Z"
+  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.3-signed.apk",
+  "updated_at": "2026-12-27T11:30:00Z"
 }

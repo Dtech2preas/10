@@ -262,12 +262,9 @@ class ToolRegistry(
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else if (access.getCurrentPackageName() == TermuxBridge.TERMUX_PACKAGE) {
-                    ToolResult(
-                        call.id,
-                        call.name,
-                        false,
-                        "BLOCKED (Termux has NO EditText Enter!): Use run_termux {\"command\":\"...\",\"background\":false} to run visibly inside Termux, or termux_type {\"text\":\"...\",\"execute\":true}."
-                    )
+                    val ok = access.pressTermuxEnter()
+                    if (ok) delay(500)
+                    ToolResult(call.id, call.name, ok, if (ok) "Pressed Enter in Termux (multi-window IME/extra-key)." else "Could not press Enter in Termux — use run_termux if running a shell command.")
                 } else {
                     val ok = access.pressEnterOrSubmit()
                     if (ok) delay(700)
@@ -334,7 +331,15 @@ class ToolRegistry(
             "termux_type" -> {
                 val text = call.getString("text")
                 val execute = call.getBoolean("execute", false)
-                if (text.isEmpty()) {
+                if (text.isBlank() && text.contains("\n")) {
+                    // Model passed "\n" just to press Enter in Termux!
+                    if (access != null && access.pressTermuxEnter()) {
+                        delay(400)
+                        ToolResult(call.id, call.name, true, "Pressed Enter in Termux.")
+                    } else {
+                        ToolResult(call.id, call.name, false, "Could not press Enter in Termux.")
+                    }
+                } else if (text.isEmpty()) {
                     ToolResult(call.id, call.name, false, "Missing 'text' arg for termux_type.")
                 } else if (execute) {
                     termux.runCommand(call.id, text, TermuxBridge.TERMUX_HOME, background = false)
@@ -346,23 +351,19 @@ class ToolRegistry(
                     } else {
                         if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
                             termux.openTermux()
-                            delay(1000)
+                            delay(900)
                         }
                         commands.clipboardSet(text)
                         delay(150)
                         val dm = context.resources.displayMetrics
-                        access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.35f)
+                        access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                         delay(550)
-                        val pasted = access.clickNodeByText("Paste")
-                        if (!pasted) {
-                            // Try one more time after context menu settles
+                        val pasted = access.clickNodeByTextAnyWindow("Paste") || run {
                             delay(300)
-                            val pastedRetry = access.clickNodeByText("Paste")
-                            if (pastedRetry) {
-                                ToolResult(call.id, call.name, true, "Pasted \"$text\" onto Termux prompt (not executed).")
-                            } else {
-                                ToolResult(call.id, call.name, false, "Copied \"$text\" to clipboard and long-pressed Termux, but couldn't find 'Paste'. Try run_termux if you want to execute it.")
-                            }
+                            access.clickNodeByTextAnyWindow("Paste")
+                        }
+                        if (!pasted) {
+                            ToolResult(call.id, call.name, false, "Copied \"$text\" to clipboard and long-pressed Termux, but couldn't find 'Paste'. Try run_termux if you want to execute it.")
                         } else {
                             ToolResult(call.id, call.name, true, "Pasted \"$text\" onto Termux prompt (not executed).")
                         }
@@ -466,24 +467,34 @@ class ToolRegistry(
                         termux.openTermux()
                         delay(800)
                     }
+                    val sigBefore = access.getScreenSignature()
                     commands.clipboardSet(fullMsg)
                     delay(150)
                     val dm = context.resources.displayMetrics
-                    access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.35f)
+                    access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                     delay(550)
-                    val pasted = access.clickNodeByText("Paste") || run {
+                    val pasted = access.clickNodeByTextAnyWindow("Paste") || run {
                         delay(300)
-                        access.clickNodeByText("Paste")
+                        access.clickNodeByTextAnyWindow("Paste")
                     }
                     if (!pasted) {
-                        ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux. Tell the user or use agy_start with a fresh prompt.")
+                        ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux.")
                     } else {
-                        delay(250)
-                        val sent = access.clickNodeByText("ENTER") || access.pressEnterOrSubmit()
-                        if (sent) {
-                            ToolResult(call.id, call.name, true, "Pasted & sent to live agy session '${s.name}' in Termux. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch its reply!")
+                        delay(300)
+                        val sent = access.pressTermuxEnter()
+                        delay(700)
+                        val sigAfter = access.getScreenSignature()
+                        val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
+                        if (sent && changed) {
+                            ToolResult(call.id, call.name, true, "Pasted, pressed Enter, and verified screen updated for agy session '${s.name}'! Now call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch its reply.")
+                        } else if (sent) {
+                            // Try one more Enter hit just in case the first only dismissed a highlight
+                            delay(250)
+                            access.pressTermuxEnter()
+                            delay(600)
+                            ToolResult(call.id, call.name, true, "Pasted & pressed Enter twice into '${s.name}'. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to check if agy started responding.")
                         } else {
-                            ToolResult(call.id, call.name, true, "Pasted into Termux prompt (could not confirm Enter tap — check screen or ask user to press Enter, then watch output).")
+                            ToolResult(call.id, call.name, false, "Pasted into Termux prompt, BUT Enter failed! Call press_enter or ask user to tap Enter.")
                         }
                     }
                 }

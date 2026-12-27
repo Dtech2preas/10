@@ -132,8 +132,13 @@ class x24AccessibilityService : AccessibilityService() {
 
     private val clockRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?$")
 
-    private fun isIgnoredPackage(pkg: String?): Boolean =
-        pkg.isNullOrBlank() || pkg == packageName || pkg == "com.android.systemui" || pkg == "unknown"
+    private fun isIgnoredPackage(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank()) return true
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg == "unknown") return true
+        val low = pkg.lowercase()
+        // Never treat soft keyboards (Gboard, Xiaomi IME, Samsung Honeyboard) as an app switch!
+        return low.contains("inputmethod") || low.contains("gboard") || low.contains("honeyboard") || low.contains("swiftkey")
+    }
 
     fun markActionCompleted() {
         lastActionTimeMs = System.currentTimeMillis()
@@ -997,8 +1002,118 @@ class x24AccessibilityService : AccessibilityService() {
         return null
     }
 
+    /** Searches active window AND all interactive windows (e.g. popup Paste menu, IME toolbar). */
+    fun clickNodeByTextAnyWindow(targetText: String): Boolean {
+        if (clickNodeByText(targetText)) return true
+        return try {
+            for (win in windows.orEmpty()) {
+                val r = win.root ?: continue
+                val nodes = r.findAccessibilityNodeInfosByText(targetText)
+                if (!nodes.isNullOrEmpty()) {
+                    for (node in nodes) {
+                        if (performClickAncestor(node)) return true
+                    }
+                }
+                if (traverseAndClick(r, targetText, longPress = false)) return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Multi-strategy ENTER sender specifically built for plain Termux + Gboard:
+     *   1. Termux extra-key row ("ENTER", "↵", "↩") across all windows
+     *   2. Soft keyboard (TYPE_INPUT_METHOD) Enter/Return/Send/Done/Go key
+     *   3. ACTION_IME_ENTER on focused input node
+     *   4. Fallback tap on bottom-right Enter key of visible IME window
+     */
+    fun pressTermuxEnter(): Boolean {
+        val enterGlyphs = listOf("↵", "↩", "⏎", "ENTER", "Enter", "Return", "Send", "Submit", "Go", "Done")
+        try {
+            // 1. Termux extra-key toolbar or any app window button
+            val termRoot = getTargetRoot()
+            if (termRoot != null) {
+                for (g in enterGlyphs) {
+                    val found = termRoot.findAccessibilityNodeInfosByText(g)
+                    if (!found.isNullOrEmpty()) {
+                        for (n in found) {
+                            val lbl = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+                            if (lbl.equals(g, ignoreCase = true) && performClickAncestor(n)) {
+                                DiagnosticLog.log("KEY", "pressTermuxEnter hit Termux key '$lbl'")
+                                return true
+                            }
+                        }
+                    }
+                }
+                // 2. ACTION_IME_ENTER on focused input
+                val focus = termRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focus != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (focus.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                        DiagnosticLog.log("KEY", "pressTermuxEnter hit ACTION_IME_ENTER")
+                        return true
+                    }
+                }
+            }
+            // 3. Soft keyboard (Gboard / IME) interactive window
+            var imeBounds: Rect? = null
+            for (win in windows.orEmpty()) {
+                val r = win.root ?: continue
+                if (win.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    val b = Rect()
+                    win.getBoundsInScreen(b)
+                    if (b.height() > 100 && b.width() > 200) imeBounds = b
+                    for (g in listOf("Enter", "Return", "Send", "Go", "Done", "Search", "Next", "↵", "↩")) {
+                        val found = r.findAccessibilityNodeInfosByText(g)
+                        if (!found.isNullOrEmpty()) {
+                            for (n in found) {
+                                val desc = (n.contentDescription?.toString() ?: n.text?.toString() ?: "").trim()
+                                if (desc.contains(g, ignoreCase = true) && performClickAncestor(n)) {
+                                    DiagnosticLog.log("KEY", "pressTermuxEnter hit IME key '$desc'")
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    // Also try recursive exact/desc match inside IME window
+                    val imeKey = findImeEnterNode(r)
+                    if (imeKey != null && performClickAncestor(imeKey)) {
+                        DiagnosticLog.log("KEY", "pressTermuxEnter hit IME node '${imeKey.contentDescription ?: imeKey.text}'")
+                        return true
+                    }
+                }
+            }
+            // 4. Last-resort geometric tap on bottom-right Enter key of visible IME keyboard
+            if (imeBounds != null) {
+                val tapX = imeBounds.right - imeBounds.width() * 0.085f
+                val tapY = imeBounds.bottom - imeBounds.height() * 0.16f
+                tapCoords(tapX, tapY)
+                DiagnosticLog.log("KEY", "pressTermuxEnter tapped IME bottom-right (${tapX.toInt()},${tapY.toInt()})")
+                return true
+            }
+        } catch (e: Exception) {
+            DiagnosticLog.err("KEY", "pressTermuxEnter error", e)
+        }
+        return false
+    }
+
+    private fun findImeEnterNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val desc = (node.contentDescription?.toString() ?: node.text?.toString() ?: "").lowercase().trim()
+        if (desc.isNotEmpty() && (desc == "enter" || desc == "return" || desc == "done" || desc == "send" ||
+                desc == "go" || desc.contains("newline") || desc.contains("new line") || desc.contains("↵") || desc.contains("↩"))) {
+            if (node.isVisibleToUser) return node
+        }
+        for (i in 0 until node.childCount) {
+            val found = findImeEnterNode(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
     fun pressEnterOrSubmit(): Boolean {
-        val root = getTargetRoot() ?: return false
+        val root = getTargetRoot() ?: return pressTermuxEnter()
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focus != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val ok = focus.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
@@ -1013,6 +1128,6 @@ class x24AccessibilityService : AccessibilityService() {
                 }
             }
         }
-        return false
+        return pressTermuxEnter()
     }
 }
