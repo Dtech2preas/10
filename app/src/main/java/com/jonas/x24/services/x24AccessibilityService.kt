@@ -1039,6 +1039,34 @@ class x24AccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Bulletproof paste helper for plain Termux:
+     * tries 3 clean long-press spots (avoiding center links/words when Gboard shrinks Termux)
+     * and matches "Paste" case-insensitively across all interactive windows.
+     */
+    fun pasteMenuInTermux(): Boolean {
+        val dm = resources.displayMetrics
+        val spots = listOf(
+            0.82f to 0.22f,
+            0.50f to 0.16f,
+            0.50f to 0.30f
+        )
+        for ((fx, fy) in spots) {
+            longClick(dm.widthPixels * fx, dm.heightPixels * fy)
+            try { Thread.sleep(520L) } catch (_: InterruptedException) {}
+            if (clickNodeByTextAnyWindow("Paste") || clickNodeByTextAnyWindow("PASTE")) {
+                DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste via spot ($fx,$fy)")
+                return true
+            }
+            try { Thread.sleep(220L) } catch (_: InterruptedException) {}
+            if (clickNodeByTextAnyWindow("Paste")) {
+                DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste retry via spot ($fx,$fy)")
+                return true
+            }
+        }
+        return false
+    }
+
     /** Searches active window AND all interactive windows (e.g. popup Paste menu, IME toolbar). */
     fun clickNodeByTextAnyWindow(targetText: String): Boolean {
         if (clickNodeByText(targetText)) return true

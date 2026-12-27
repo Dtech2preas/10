@@ -355,13 +355,7 @@ class ToolRegistry(
                         }
                         commands.clipboardSet(text)
                         delay(150)
-                        val dm = context.resources.displayMetrics
-                        access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
-                        delay(550)
-                        val pasted = access.clickNodeByTextAnyWindow("Paste") || run {
-                            delay(300)
-                            access.clickNodeByTextAnyWindow("Paste")
-                        }
+                        val pasted = access.pasteMenuInTermux()
                         if (!pasted) {
                             ToolResult(call.id, call.name, false, "Copied \"$text\" to clipboard and long-pressed Termux, but couldn't find 'Paste'. Try run_termux if you want to execute it.")
                         } else {
@@ -470,13 +464,7 @@ class ToolRegistry(
                     val sigBefore = access.getScreenSignature()
                     commands.clipboardSet(fullMsg)
                     delay(150)
-                    val dm = context.resources.displayMetrics
-                    access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
-                    delay(550)
-                    val pasted = access.clickNodeByTextAnyWindow("Paste") || run {
-                        delay(300)
-                        access.clickNodeByTextAnyWindow("Paste")
-                    }
+                    val pasted = access.pasteMenuInTermux()
                     if (!pasted) {
                         ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux.")
                     } else {
@@ -529,19 +517,18 @@ class ToolRegistry(
                                 lastRaw = cur
                             } else {
                                 stableMs += pollMs
-                                // React FAST (~2.4s after agy stops streaming once change occurred,
-                                // or ~4.5s if it was already completely finished & idle!)
-                                if (sawChange && stableMs >= 2450L) break
-                                if (!sawChange && stableMs >= 4500L && lastRaw.isNotBlank()) {
-                                    // Still give extra time if agy shows a spinner/thinking cue
-                                    val tailLow = lastRaw.takeLast(240).lowercase()
-                                    val looksBusy = tailLow.contains("thinking") || tailLow.contains("running") ||
-                                        tailLow.contains("generating") || tailLow.contains("working") ||
-                                        tailLow.contains("⠋") || tailLow.contains("⠙") || tailLow.contains("⠹") ||
-                                        tailLow.contains("⠸") || tailLow.contains("⠼") || tailLow.contains("⠴") ||
-                                        tailLow.contains("⠦") || tailLow.contains("⠧") || tailLow.contains("⠇")
-                                    if (!looksBusy) break
-                                }
+                                val tailLow = lastRaw.takeLast(280).lowercase()
+                                val looksBusy = tailLow.contains("thinking") || tailLow.contains("running") ||
+                                    tailLow.contains("searching") || tailLow.contains("reading") ||
+                                    tailLow.contains("fetching") || tailLow.contains("checking") ||
+                                    tailLow.contains("building") || tailLow.contains("generating") ||
+                                    tailLow.contains("working") ||
+                                    tailLow.contains("⠋") || tailLow.contains("⠙") || tailLow.contains("⠹") ||
+                                    tailLow.contains("⠸") || tailLow.contains("⠼") || tailLow.contains("⠴") ||
+                                    tailLow.contains("⠦") || tailLow.contains("⠧") || tailLow.contains("⠇")
+                                val requiredStableMs = if (looksBusy) 6500L else 4200L
+                                if (sawChange && stableMs >= requiredStableMs) break
+                                if (!sawChange && stableMs >= 5000L && lastRaw.isNotBlank() && !looksBusy) break
                             }
                         }
                         val elapsed = ((System.currentTimeMillis() - startMs) / 1000.0)

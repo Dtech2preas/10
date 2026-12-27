@@ -324,7 +324,15 @@ class AgentOrchestrator(
     }
 
     private fun compactOldToolResults() {
+        var lastToolIdx = -1
         for (i in 0 until conversationHistory.size()) {
+            val el = conversationHistory.get(i).takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val role = el.get("role")?.asString ?: continue
+            val txt = el.get("content")?.asString.orEmpty()
+            if (role == "user" && txt.startsWith("TOOL_RESULTS:")) lastToolIdx = i
+        }
+        for (i in 0 until conversationHistory.size()) {
+            if (i == lastToolIdx) continue // Keep the most recent TOOL_RESULTS intact!
             val el = conversationHistory.get(i).takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val role = el.get("role")?.asString ?: continue
             val txt = el.get("content")?.asString.orEmpty()
