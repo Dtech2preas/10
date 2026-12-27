@@ -106,7 +106,8 @@ class LogsActivity : AppCompatActivity() {
         val unrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
         val accessOn = x24AccessibilityService.instance != null
         val notifOn = x24NotificationService.instance != null
-        val meter = TokenTracker.formatSummary(this)
+        val budget = if (cfg.provider == com.jonas.x24.agent.AiProvider.AZURE) 100.0 else 10.0
+        val meter = TokenTracker.formatSummary(this, budget)
         return buildString {
             append("Version: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\n")
             append("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})\n")

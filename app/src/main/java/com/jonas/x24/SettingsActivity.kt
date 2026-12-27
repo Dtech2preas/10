@@ -414,6 +414,7 @@ class SettingsActivity : AppCompatActivity() {
             append("\n\nTermux Workflows:\n").append(memory.formatTermuxWorkflows())
         }
         tvAppLayoutsList.text = extra
-        tvTokenMeter.text = TokenTracker.formatSummary(this)
+        val budget = if (selectedProvider == AiProvider.AZURE) 100.0 else 10.0
+        tvTokenMeter.text = TokenTracker.formatSummary(this, budget)
     }
 }

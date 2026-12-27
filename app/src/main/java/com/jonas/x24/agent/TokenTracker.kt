@@ -95,7 +95,7 @@ object TokenTracker {
     }
 
     @Synchronized
-    fun formatSummary(context: Context): String {
+    fun formatSummary(context: Context, budgetUsd: Double = 10.0): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = dayKey()
         val month = monthKey()
@@ -112,11 +112,11 @@ object TokenTracker {
             prefs.getString(KEY_MONTH_COST, "0")?.toDoubleOrNull() ?: 0.0
         } else 0.0
         val reqs = if (prefs.getString(KEY_MONTH, "") == month) prefs.getInt(KEY_REQUESTS, 0) else 0
-        val remain = (10.0 - mCost).coerceAtLeast(0.0)
+        val remain = (budgetUsd - mCost).coerceAtLeast(0.0)
         return String.format(
             Locale.US,
-            "Today: %,d tok (~$%.4f) | Month: %,d tok / %d reqs (~$%.4f used, ~$%.2f left of $10)",
-            dTok, dCost, mTok, reqs, mCost, remain
+            "Today: %,d tok (~$%.4f) | Month: %,d tok / %d reqs (~$%.4f used, ~$%.2f left of $%.0f)",
+            dTok, dCost, mTok, reqs, mCost, remain, budgetUsd
         )
     }
 

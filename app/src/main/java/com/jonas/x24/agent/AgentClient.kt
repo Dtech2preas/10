@@ -35,6 +35,10 @@ class AgentClient(private val context: Context? = null) {
     private var lastUsageLog: String = ""
     private val thinkingLevelUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val thinkingBudgetUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val azureNoReasoningModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val azureNoTempModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val azureLegacyTokenModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val azureForceCompletionTokenModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun cancelInFlight() {
         try {
@@ -425,8 +429,12 @@ class AgentClient(private val context: Context? = null) {
         }
 
         val mLower = model.lowercase()
-        val isModernModel = !legacyMode &&
-            (forceCompletionTokens || Regex("^(gpt-5|gpt-6|o[134])").containsMatchIn(mLower))
+        val effectiveLegacy = legacyMode || model in azureLegacyTokenModels
+        val effectiveForceCompletion = forceCompletionTokens || model in azureForceCompletionTokenModels
+        val effectiveSkipReasoning = skipReasoningEffort || model in azureNoReasoningModels
+        val effectiveSkipTemp = skipTemperature || model in azureNoTempModels
+        val isModernModel = !effectiveLegacy &&
+            (effectiveForceCompletion || Regex("^(gpt-5|gpt-6|o[134])").containsMatchIn(mLower))
         val desiredEffort = when (config.thinkingLevel.trim().lowercase()) {
             "low" -> "low"
             "medium" -> "medium"
@@ -441,15 +449,15 @@ class AgentClient(private val context: Context? = null) {
             add("messages", messages)
             if (isModernModel) {
                 addProperty("max_completion_tokens", 4096)
-                if (!skipReasoningEffort) {
+                if (!effectiveSkipReasoning) {
                     addProperty("reasoning_effort", desiredEffort)
                 }
-                if (desiredEffort == "none" && !skipTemperature) {
+                if (desiredEffort == "none" && !effectiveSkipTemp) {
                     addProperty("temperature", 0.2)
                 }
             } else {
                 addProperty("max_tokens", 2048)
-                if (!skipTemperature) {
+                if (!effectiveSkipTemp) {
                     addProperty("temperature", 0.2)
                 }
             }
@@ -474,21 +482,28 @@ class AgentClient(private val context: Context? = null) {
                             GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
                         }
                         if (resp.code == 400) {
-                            if (errMsg.contains("reasoning_effort", true) && !skipReasoningEffort) {
-                                DiagnosticLog.log("REQ", "Azure model $model rejected reasoning_effort=$desiredEffort; retrying without it")
-                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode, forceCompletionTokens, skipReasoningEffort = true, skipTemperature = skipTemperature, isRetry = isRetry)
+                            if (errMsg.contains("reasoning_effort", true) && !effectiveSkipReasoning) {
+                                azureNoReasoningModels.add(model)
+                                DiagnosticLog.log("REQ", "Azure model $model rejected reasoning_effort=$desiredEffort; remembering and retrying without it")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, effectiveLegacy, effectiveForceCompletion, skipReasoningEffort = true, skipTemperature = effectiveSkipTemp, isRetry = isRetry)
                             }
-                            if (errMsg.contains("temperature", true) && !skipTemperature) {
-                                DiagnosticLog.log("REQ", "Azure model $model rejected temperature; retrying without it")
-                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode, forceCompletionTokens, skipReasoningEffort = skipReasoningEffort, skipTemperature = true, isRetry = isRetry)
+                            if (errMsg.contains("temperature", true) && !effectiveSkipTemp) {
+                                azureNoTempModels.add(model)
+                                DiagnosticLog.log("REQ", "Azure model $model rejected temperature; remembering and retrying without it")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, effectiveLegacy, effectiveForceCompletion, skipReasoningEffort = effectiveSkipReasoning, skipTemperature = true, isRetry = isRetry)
                             }
-                            if (errMsg.contains("max_tokens", true) && !legacyMode && !isModernModel) {
-                                DiagnosticLog.log("REQ", "Azure model $model rejected max_tokens; retrying with max_completion_tokens")
+                            if (errMsg.contains("max_tokens", true) && !effectiveLegacy && !isModernModel) {
+                                azureForceCompletionTokenModels.add(model)
+                                azureNoReasoningModels.add(model)
+                                azureNoTempModels.add(model)
+                                DiagnosticLog.log("REQ", "Azure model $model rejected max_tokens; remembering max_completion_tokens")
                                 return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode = false, forceCompletionTokens = true, skipReasoningEffort = true, skipTemperature = true, isRetry = isRetry)
                             }
-                            if (errMsg.contains("max_completion_tokens", true) && !legacyMode) {
-                                DiagnosticLog.log("REQ", "Azure model $model rejected max_completion_tokens; retrying with legacy max_tokens")
-                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode = true, forceCompletionTokens = false, skipReasoningEffort = true, skipTemperature = skipTemperature, isRetry = isRetry)
+                            if (errMsg.contains("max_completion_tokens", true) && !effectiveLegacy) {
+                                azureLegacyTokenModels.add(model)
+                                azureNoReasoningModels.add(model)
+                                DiagnosticLog.log("REQ", "Azure model $model rejected max_completion_tokens; remembering legacy max_tokens")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode = true, forceCompletionTokens = false, skipReasoningEffort = true, skipTemperature = effectiveSkipTemp, isRetry = isRetry)
                             }
                         }
                         return AgentApiResponse("Azure AI HTTP ${resp.code}: $errMsg", emptyList(), true, body)
