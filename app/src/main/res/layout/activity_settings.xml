@@ -613,7 +613,7 @@
             android:layout_height="44dp"
             android:layout_marginTop="2dp"
             android:layout_marginBottom="6dp"
-            android:text="Termux / Agy Sessions (Live Project Control)"
+            android:text="Termux / Agy Sessions &amp; Fast Commands (/usage, /goal)"
             app:cornerRadius="10dp" />
 
         <TextView

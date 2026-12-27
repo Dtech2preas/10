@@ -1,17 +1,17 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.0-jarvis (code 26)",
-  "latest_commit": "956243c",
+  "version": "3.8.1-jarvis (code 27)",
+  "latest_commit": "31ac610",
   "repo": "Dtech2preas/10",
   "branch": "x24-android-assistant-12186889678422729937",
   "ci_status": "success",
-  "current_goal": "Termux / Agy Live Sessions (tmux supervision + status JSON + auto Real-Time & Goal) and silent background Termux commands.",
+  "current_goal": "Plain Termux agy sessions (no tmux), 'run the termux session <name>' voice dialogue with auto-mic + silence memo briefing.",
   "next_steps": [
-    "Install Jarvis-v3.8-signed.apk",
-    "Test 'status on jarvis' and 'open agy jarvis'",
-    "Add more project sessions (e.g. music -> ~/Mus) in Config -> Termux / Agy Sessions"
+    "Install Jarvis-v3.8.1-signed.apk",
+    "Test saying 'run the termux session jarvis' and either speaking or staying silent to hear the memo",
+    "Add more project sessions (e.g. music -> ~/Mus)"
   ],
   "known_bugs": [],
-  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8-signed.apk",
-  "updated_at": "2026-12-27T10:31:00Z"
+  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.1-signed.apk",
+  "updated_at": "2026-12-27T10:57:00Z"
 }

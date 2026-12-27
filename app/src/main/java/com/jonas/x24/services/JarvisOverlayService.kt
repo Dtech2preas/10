@@ -200,16 +200,27 @@ class JarvisOverlayService : Service(), AgentListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val keepHidden = intent?.getBooleanExtra(EXTRA_KEEP_HIDDEN, false) == true
         when (intent?.action) {
             ACTION_HIDE -> {
+                // Persist user turning the bubble OFF so Volume-Up double-tap never pops it back alive!
+                JarvisSession.memory.saveConfig(JarvisSession.memory.loadConfig().copy(overlayEnabled = false))
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_OPEN_AND_LISTEN -> {
+                val showBubble = !keepHidden && JarvisSession.memory.loadConfig().overlayEnabled
+                stealthMode = !showBubble
+                bubbleView?.visibility = if (showBubble) View.VISIBLE else View.GONE
                 if (bubbleView != null) startListening()
             }
+            else -> {
+                // Normal Bubble ON start
+                stealthMode = false
+                bubbleView?.visibility = View.VISIBLE
+            }
         }
-        return START_STICKY
+        return if (JarvisSession.memory.loadConfig().overlayEnabled) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -551,9 +562,13 @@ class JarvisOverlayService : Service(), AgentListener {
         const val NOTIF_ID = 2402
         const val ACTION_HIDE = "com.jonas.x24.OVERLAY_HIDE"
         const val ACTION_OPEN_AND_LISTEN = "com.jonas.x24.OVERLAY_LISTEN"
+        const val EXTRA_KEEP_HIDDEN = "keep_hidden"
 
         @Volatile
         var isActive: Boolean = false
+
+        @Volatile
+        var stealthMode: Boolean = false
 
         @Volatile
         private var activeInstance: JarvisOverlayService? = null
@@ -561,15 +576,16 @@ class JarvisOverlayService : Service(), AgentListener {
         fun setTempHidden(hidden: Boolean) {
             val inst = activeInstance ?: return
             inst.handler.post {
-                val vis = if (hidden) View.INVISIBLE else View.VISIBLE
-                inst.bubbleView?.visibility = vis
-                if (inst.currentConfirmId != null) inst.confirmPill?.visibility = vis
+                val vis = if (hidden || stealthMode) View.INVISIBLE else View.VISIBLE
+                inst.bubbleView?.visibility = if (stealthMode) View.GONE else vis
+                if (inst.currentConfirmId != null) inst.confirmPill?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
             }
         }
 
-        fun start(context: Context, openAndListen: Boolean = false) {
+        fun start(context: Context, openAndListen: Boolean = false, keepHidden: Boolean = false) {
             val intent = Intent(context, JarvisOverlayService::class.java).apply {
                 if (openAndListen) action = ACTION_OPEN_AND_LISTEN
+                if (keepHidden) putExtra(EXTRA_KEEP_HIDDEN, true)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

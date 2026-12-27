@@ -52,6 +52,14 @@ data class AgySession(
     fun tmuxName(): String = "jarvis_agy_" + name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "default" }
 }
 
+data class TermuxFastCommand(
+    val id: Long,
+    val command: String,
+    val title: String,
+    val whenToUse: String,
+    val updatedAt: Long
+)
+
 /**
  * Dedicated local SQLite Brain for Jarvis (100% offline, selective recall).
  * Splits knowledge into 4 focused compartments so Jarvis only loads the exact
@@ -122,8 +130,20 @@ class BrainStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS termux_fast_commands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                command TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                when_to_use TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
         seedDefaultPlaybooks(db)
         seedDefaultAgySessions(db)
+        seedDefaultFastCommands(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -146,8 +166,45 @@ class BrainStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS termux_fast_commands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                command TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                when_to_use TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
         seedDefaultPlaybooks(db)
         seedDefaultAgySessions(db)
+        seedDefaultFastCommands(db)
+    }
+
+    private fun seedDefaultFastCommands(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        val defaults = listOf(
+            Triple(
+                "/usage",
+                "Check remaining AI usage & refresh time",
+                "Checks remaining AI credits/quota, how long usage lasts, and when it refreshes inside agy. Use this whenever the user asks about usage, credits, quota, or refresh time."
+            ),
+            Triple(
+                "/goal",
+                "Multi-agent big task goal (BIG tasks ONLY)",
+                "ONLY for large, complex, long-running tasks or multi-step projects so agy can spawn multiple agents and run until completely finished. DO NOT use /goal for small or medium fixes!"
+            )
+        )
+        for ((cmd, title, whenUse) in defaults) {
+            val cv = ContentValues().apply {
+                put("command", cmd)
+                put("title", title)
+                put("when_to_use", whenUse)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("termux_fast_commands", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
     }
 
     private fun seedDefaultAgySessions(db: SQLiteDatabase) {
@@ -444,6 +501,36 @@ class BrainStore private constructor(context: Context) :
     fun deleteAgySession(name: String): Boolean =
         writableDatabase.delete("agy_sessions", "lower(name) = lower(?)", arrayOf(name.trim())) > 0
 
+    // --- Termux Fast Commands (e.g. /usage, /goal) ---
+
+    fun listFastCommands(): List<TermuxFastCommand> {
+        val out = mutableListOf<TermuxFastCommand>()
+        readableDatabase.rawQuery(
+            "SELECT id, command, title, when_to_use, updated_at FROM termux_fast_commands ORDER BY command COLLATE NOCASE",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(TermuxFastCommand(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4)))
+            }
+        }
+        return out
+    }
+
+    fun upsertFastCommand(command: String, title: String, whenToUse: String): Boolean {
+        val cmd = command.trim()
+        if (cmd.isEmpty()) return false
+        val cv = ContentValues().apply {
+            put("command", cmd)
+            put("title", title.trim().ifBlank { cmd })
+            put("when_to_use", whenToUse.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertWithOnConflict("termux_fast_commands", null, cv, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+    }
+
+    fun deleteFastCommand(command: String): Boolean =
+        writableDatabase.delete("termux_fast_commands", "lower(command) = lower(?)", arrayOf(command.trim())) > 0
+
     // --- Selective Context Recall ---
 
     private fun extractKeywords(text: String): Set<String> =
@@ -542,6 +629,17 @@ class BrainStore private constructor(context: Context) :
             }
         }
 
+        // 6. Termux fast slash commands (/usage, /goal, etc.)
+        val fastCmds = listFastCommands()
+        if (fastCmds.isNotEmpty() && (activePkg == "com.termux" || keywords.any {
+                it in setOf("usage", "credit", "credits", "quota", "refresh", "goal", "slash", "agy", "termux", "command", "commands")
+            })) {
+            sb.append("TERMUX_FAST_COMMANDS:\n")
+            fastCmds.forEach { fc ->
+                sb.append("• ${fc.command} (${fc.title}): ${fc.whenToUse}\n")
+            }
+        }
+
         return sb.toString().trim()
     }
 
@@ -631,6 +729,15 @@ class BrainStore private constructor(context: Context) :
                 })
             }
         })
+        add("termux_fast_commands", JsonArray().apply {
+            listFastCommands().forEach { fc ->
+                add(JsonObject().apply {
+                    addProperty("command", fc.command)
+                    addProperty("title", fc.title)
+                    addProperty("when_to_use", fc.whenToUse)
+                })
+            }
+        })
     }
 
     fun importFromJsonObject(obj: JsonObject): Int {
@@ -690,6 +797,17 @@ class BrainStore private constructor(context: Context) :
                         o.get("status_json_path")?.asString.orEmpty(),
                         o.get("description")?.asString.orEmpty(),
                         o.get("auto_update_rule")?.asString ?: DEFAULT_AGY_STATUS_RULE
+                    )
+                ) added++
+            }
+        }
+        if (obj.has("termux_fast_commands") && obj.get("termux_fast_commands").isJsonArray) {
+            for (el in obj.getAsJsonArray("termux_fast_commands")) {
+                val o = el.asJsonObject
+                if (upsertFastCommand(
+                        o.get("command")?.asString.orEmpty(),
+                        o.get("title")?.asString.orEmpty(),
+                        o.get("when_to_use")?.asString.orEmpty()
                     )
                 ) added++
             }

@@ -46,11 +46,56 @@ class AgySessionsActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnAgyAdd).setOnClickListener {
             showEditDialog(null)
         }
+        findViewById<MaterialButton>(R.id.btnAgyAddCmd).setOnClickListener {
+            showFastCmdDialog(null)
+        }
         render()
     }
 
     private fun render() {
         llItems.removeAllViews()
+        // Section 1: Termux Fast Commands (/usage, /goal, ...)
+        llItems.addView(TextView(this).apply {
+            text = "FAST COMMANDS (/usage, /goal, ...)"
+            setTextColor(Color.parseColor("#F59E0B"))
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(4, 4, 4, 10)
+        })
+        val fastCmds = brain.listFastCommands()
+        fastCmds.forEach { fc ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24, 18, 24, 18)
+                setBackgroundColor(Color.parseColor("#1D2842"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 12 }
+                setOnClickListener { showFastCmdDialog(fc) }
+            }
+            card.addView(TextView(this).apply {
+                text = "${fc.command}  —  ${fc.title}"
+                setTextColor(Color.parseColor("#FBBF24"))
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                text = fc.whenToUse
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 12f
+                setPadding(0, 4, 0, 0)
+            })
+            llItems.addView(card)
+        }
+
+        llItems.addView(TextView(this).apply {
+            text = "PROJECT SESSIONS"
+            setTextColor(Color.parseColor("#22D3EE"))
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(4, 18, 4, 10)
+        })
         val sessions = brain.listAgySessions()
         if (sessions.isEmpty()) {
             llItems.addView(TextView(this).apply {
@@ -183,6 +228,40 @@ class AgySessionsActivity : AppCompatActivity() {
                     brain.deleteAgySession(existing.name)
                     BrainBackupManager.autoBackup(this, memory, appMemory)
                     Toast.makeText(this, "Deleted '${existing.name}'.", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showFastCmdDialog(existing: com.jonas.x24.agent.TermuxFastCommand?) {
+        val etCmd = box("Command (e.g. /usage, /goal)", existing?.command.orEmpty())
+        val etTitle = box("Short label (e.g. Check AI usage & refresh)", existing?.title.orEmpty())
+        val etWhen = box("When Jarvis should use (or NOT use) it", existing?.whenToUse.orEmpty(), multi = true)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(44, 16, 44, 4)
+            listOf(etCmd, etTitle, etWhen).forEach { addView(it) }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Add Fast Command" else "Edit '${existing.command}'")
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                if (existing != null && !existing.command.equals(etCmd.text.toString().trim(), true)) {
+                    brain.deleteFastCommand(existing.command)
+                }
+                if (brain.upsertFastCommand(etCmd.text.toString(), etTitle.text.toString(), etWhen.text.toString())) {
+                    BrainBackupManager.autoBackup(this, memory, appMemory)
+                    Toast.makeText(this, "Fast command saved.", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            }
+            .setNeutralButton(if (existing != null) "Delete" else null) { _, _ ->
+                if (existing != null) {
+                    brain.deleteFastCommand(existing.command)
+                    BrainBackupManager.autoBackup(this, memory, appMemory)
+                    Toast.makeText(this, "Deleted '${existing.command}'.", Toast.LENGTH_SHORT).show()
                     render()
                 }
             }

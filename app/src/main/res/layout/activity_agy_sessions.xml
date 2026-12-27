@@ -18,17 +18,26 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Termux / Agy Sessions"
+            android:text="Termux / Agy"
             android:textSize="21sp"
             android:textStyle="bold"
             android:textColor="@color/text_primary" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAgyAddCmd"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:text="+ Cmd"
+            app:cornerRadius="10dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnAgyAdd"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="+ Add"
+            android:text="+ Session"
             app:cornerRadius="10dp" />
     </LinearLayout>
 

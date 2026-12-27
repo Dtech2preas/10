@@ -22,7 +22,7 @@ object BrainBackupManager {
 
     fun buildBackupJson(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore): String {
         val payload = mapOf(
-            "version" to 5,
+            "version" to 6,
             "exported_at" to System.currentTimeMillis(),
             "memory_notes" to memory.getMemoryNotes(),
             "app_layouts" to appMemory.getAllSnapshot(),

@@ -207,7 +207,9 @@ class x24AccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {
                     }
                     try {
-                        JarvisOverlayService.start(this, openAndListen = true)
+                        // Respect the Bubble OFF toggle: open stealth mic without popping the bubble back alive!
+                        val bubbleOn = com.jonas.x24.agent.LocalMemoryStore(this).loadConfig().overlayEnabled
+                        JarvisOverlayService.start(this, openAndListen = true, keepHidden = !bubbleOn)
                     } catch (e: Exception) {
                         DiagnosticLog.err("KEY", "Failed to start Jarvis mic on Volume double-tap", e)
                     }

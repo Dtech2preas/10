@@ -401,7 +401,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         chipRealtime.isChecked = cfg.realtimeMode
         chipGoal.isChecked = com.jonas.x24.agent.GoalManager.load(this).active
         chipVoice.isChecked = cfg.voiceOut
-        chipBubble.isChecked = JarvisOverlayService.isActive
+        chipBubble.isChecked = JarvisOverlayService.isActive && !JarvisOverlayService.stealthMode && JarvisSession.memory.loadConfig().overlayEnabled
         chipLive.isChecked = liveClient?.isActive() == true
         syncingChips = false
     }
