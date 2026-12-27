@@ -44,7 +44,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Save your agy project conversations. Say 'run the termux session &lt;name&gt;' — Jarvis opens plain Termux (no tmux), turns on Real-Time &amp; Goal, opens live mic, and reads the build memo if you stay silent!"
+        android:text="Quick triggers: 'RUN J' (jarvis), 'RUN T' (test), 'RUN QA' (quiz n api). Opens plain Termux (new tab, never overwrites active sessions) with Real-Time &amp; Goal ON and mic ready for your instructions."
         android:textSize="12sp"
         android:textColor="@color/text_secondary"
         android:layout_marginBottom="12dp" />

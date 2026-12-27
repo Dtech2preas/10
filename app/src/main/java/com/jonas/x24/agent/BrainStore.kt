@@ -223,6 +223,13 @@ class BrainStore private constructor(context: Context) :
                 "/data/data/com.termux/files/home/agy_test",
                 "/data/data/com.termux/files/home/agy_test/.jarvis_status.json",
                 "Safe sandbox agy session for testing live Jarvis interaction without touching real projects."
+            ),
+            arrayOf(
+                "quiz n api",
+                "agy --conversation=808f1654-7c87-4b3d-becb-605055c708ea --dangerously-skip-permissions",
+                "/data/data/com.termux/files/home/dtech-question-api",
+                "/data/data/com.termux/files/home/dtech-question-api/.jarvis_status.json",
+                "D-TECH Question API (~/dtech-question-api) & Quiz app (~/quiz-) CAPS curriculum and API project."
             )
         )
         for ((name, cmd, repo, jsonPath, desc) in defaults) {
@@ -485,12 +492,45 @@ class BrainStore private constructor(context: Context) :
         return out
     }
 
+    private fun normalizeSessionToken(raw: String): String {
+        return raw.trim().lowercase()
+            .replace(Regex("\\s+(and|&|n)\\s+"), " ")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+    }
+
     fun findAgySession(query: String): AgySession? {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return null
+        val rawLow = query.trim().lowercase().replace(Regex("[.!?,'\"]+"), "").replace(Regex("\\s+"), " ").trim()
+        val aliasTarget = when (rawLow) {
+            "j", "jay" -> "jarvis"
+            "t", "tee" -> "test"
+            "qa", "q a", "qna", "q n a" -> "quiz n api"
+            else -> rawLow
+        }
+        val qRaw = aliasTarget
+        val qNorm = normalizeSessionToken(qRaw)
+        if (qNorm.isEmpty()) return null
+        val qTokens = qNorm.split(" ").filter { it.length >= 2 }.toSet()
         val all = listAgySessions()
-        return all.firstOrNull { it.name.equals(q, ignoreCase = true) }
-            ?: all.firstOrNull { it.name.lowercase().contains(q) || q.contains(it.name.lowercase()) }
+        // 1. Exact raw or normalized match
+        all.firstOrNull { it.name.equals(qRaw, ignoreCase = true) }?.let { return it }
+        all.firstOrNull { normalizeSessionToken(it.name) == qNorm }?.let { return it }
+        // 2. Substring match on normalized names ("quiz and api" -> "quiz n api", "quiz" -> "quiz n api")
+        all.firstOrNull {
+            val n = normalizeSessionToken(it.name)
+            n.contains(qNorm) || qNorm.contains(n)
+        }?.let { return it }
+        // 3. Token overlap match (ignore tiny filler words)
+        if (qTokens.isNotEmpty()) {
+            val scored = all.map { s ->
+                val sTokens = normalizeSessionToken(s.name).split(" ").filter { it.length >= 2 }.toSet()
+                s to qTokens.intersect(sTokens).size
+            }.filter { it.second > 0 }.sortedByDescending { it.second }
+            if (scored.isNotEmpty() && (scored.size == 1 || scored[0].second > scored[1].second)) {
+                return scored[0].first
+            }
+        }
+        return null
     }
 
     fun upsertAgySession(
@@ -639,8 +679,12 @@ class BrainStore private constructor(context: Context) :
 
         // 5. Relevant Termux / Agy project sessions
         val sessions = listAgySessions()
-        if (sessions.isNotEmpty() && (activePkg == "com.termux" || keywords.any { it in setOf("agy", "session", "build", "commit", "project") } ||
-                sessions.any { s -> userText.lowercase().contains(s.name.lowercase()) })) {
+        val userNorm = normalizeSessionToken(userText)
+        if (sessions.isNotEmpty() && (activePkg == "com.termux" || keywords.any { it in setOf("agy", "session", "build", "commit", "project", "quiz", "api") } ||
+                sessions.any { s ->
+                    val sn = normalizeSessionToken(s.name)
+                    sn.isNotEmpty() && userNorm.contains(sn)
+                })) {
             sb.append("AGY_SESSIONS:\n")
             sessions.take(6).forEach { s ->
                 sb.append("• ${s.name}: repo=${s.repoPath} status_json=${s.statusJsonPath} (${s.description.take(90)})\n")

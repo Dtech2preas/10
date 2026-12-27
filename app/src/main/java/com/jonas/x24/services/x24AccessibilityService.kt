@@ -1163,6 +1163,24 @@ class x24AccessibilityService : AccessibilityService() {
         return false
     }
 
+    /**
+     * Taps the Termux terminal area once to wake an auto-hidden soft keyboard (e.g. Gboard)
+     * after long agy runs, without invoking the long-press Paste popup.
+     */
+    fun wakeTermuxKeyboard(): Boolean {
+        return try {
+            val dm = resources.displayMetrics
+            val x = dm.widthPixels * 0.50f
+            val y = dm.heightPixels * 0.28f
+            tapCoords(x, y)
+            DiagnosticLog.log("KEY", "wakeTermuxKeyboard tapped (${x.toInt()},${y.toInt()}) to reveal IME")
+            true
+        } catch (e: Exception) {
+            DiagnosticLog.err("KEY", "wakeTermuxKeyboard error", e)
+            false
+        }
+    }
+
     private fun findImeEnterNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         val desc = (node.contentDescription?.toString() ?: node.text?.toString() ?: "").lowercase().trim()

@@ -167,12 +167,29 @@ class AgySessionsActivity : AppCompatActivity() {
             GoalManager.startGoal(this, "Supervise agy session '${s.name}'", idleTimeoutSecs = 90, nudgeText = "continue supervising agy session ${s.name}")
         }
         val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
-        val cmd = "cd '$workDir' 2>/dev/null || true; ${s.command}"
+        val safeLabel = s.name.replace("'", "")
+        val cmd = "echo '=== AGY SESSION: $safeLabel ==='; cd '$workDir' 2>/dev/null || true; ${s.command}"
         lifecycleScope.launch {
-            termux.openTermux()
-            delay(700)
-            val res = termux.runCommand("ui_agy_${s.id}", cmd, workDir = workDir, background = false)
-            Toast.makeText(this@AgySessionsActivity, res.output.take(120), Toast.LENGTH_SHORT).show()
+            val runningPids = termux.findRunningAgyPids(s.command)
+            if (runningPids.isNotEmpty()) {
+                termux.openTermux()
+                Toast.makeText(
+                    this@AgySessionsActivity,
+                    "'${s.name}' is already active (PID ${runningPids.joinToString(",")}) — switched to Termux.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                termux.openTermux()
+                delay(550)
+                val res = termux.runCommand(
+                    "ui_agy_${s.id}",
+                    cmd,
+                    workDir = workDir,
+                    background = false,
+                    sessionAction = TermuxBridge.SESSION_ACTION_SWITCH_NEW
+                )
+                Toast.makeText(this@AgySessionsActivity, res.output.take(120), Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

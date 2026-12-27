@@ -262,9 +262,9 @@ class ToolRegistry(
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility Service is off.")
                 } else if (access.getCurrentPackageName() == TermuxBridge.TERMUX_PACKAGE) {
-                    val ok = access.pressTermuxEnter()
+                    val ok = pressTermuxEnterWithWake(access)
                     if (ok) delay(500)
-                    ToolResult(call.id, call.name, ok, if (ok) "Pressed Enter in Termux (multi-window IME/extra-key)." else "Could not press Enter in Termux — use run_termux if running a shell command.")
+                    ToolResult(call.id, call.name, ok, if (ok) "Pressed Enter in Termux (multi-window IME/extra-key)." else "Could not press Enter in Termux even after waking keyboard — use run_termux if running a shell command.")
                 } else {
                     val ok = access.pressEnterOrSubmit()
                     if (ok) delay(700)
@@ -333,11 +333,11 @@ class ToolRegistry(
                 val execute = call.getBoolean("execute", false)
                 if (text.isBlank() && text.contains("\n")) {
                     // Model passed "\n" just to press Enter in Termux!
-                    if (access != null && access.pressTermuxEnter()) {
+                    if (access != null && pressTermuxEnterWithWake(access)) {
                         delay(400)
                         ToolResult(call.id, call.name, true, "Pressed Enter in Termux.")
                     } else {
-                        ToolResult(call.id, call.name, false, "Could not press Enter in Termux.")
+                        ToolResult(call.id, call.name, false, "Could not press Enter in Termux even after waking keyboard.")
                     }
                 } else if (text.isEmpty()) {
                     ToolResult(call.id, call.name, false, "Missing 'text' arg for termux_type.")
@@ -369,10 +369,14 @@ class ToolRegistry(
             "agy_list" -> {
                 val sessions = BrainStore.get(context).listAgySessions()
                 if (sessions.isEmpty()) {
-                    ToolResult(call.id, call.name, true, "No agy sessions configured. Add one in Jarvis -> Config -> Agy Sessions.")
+                    ToolResult(call.id, call.name, true, "No agy sessions configured. Add one in Jarvis -> Config -> Termux / Agy -> + Session.")
                 } else {
+                    val activeMap = termux.listActiveAgyConvMap()
                     val lines = sessions.map { s ->
-                        "• ${s.name}: repo=${s.repoPath} status=${s.statusJsonPath} — ${s.description}"
+                        val cid = TermuxBridge.extractConversationId(s.command)
+                        val pids = if (cid != null) activeMap[cid].orEmpty() else emptyList()
+                        val state = if (pids.isNotEmpty()) "[ACTIVE pid=${pids.joinToString(",")}]" else "[IDLE]"
+                        "• ${s.name} $state: repo=${s.repoPath} status=${s.statusJsonPath} — ${s.description}"
                     }
                     ToolResult(call.id, call.name, true, lines.joinToString("\n"))
                 }
@@ -387,8 +391,15 @@ class ToolRegistry(
                 } else {
                     val repo = s.repoPath.ifBlank { "~" }
                     val jsonPath = s.statusJsonPath.ifBlank { "$repo/.jarvis_status.json" }
+                    val runningPids = termux.findRunningAgyPids(s.command)
+                    val stateLine = if (runningPids.isNotEmpty()) {
+                        "ACTIVE (PID=${runningPids.joinToString(",")}) — do NOT spawn a duplicate; switch to Termux or call agy_send/agy_read_output!"
+                    } else {
+                        "IDLE (not running)"
+                    }
                     val script = """
                         echo "=== SESSION: ${s.name} ==="
+                        echo "STATE: $stateLine"
                         echo "=== STATUS JSON ($jsonPath) ==="
                         if [ -f "$jsonPath" ]; then cat "$jsonPath"; echo ""; else echo "(no status json yet)"; fi
                         echo "=== GIT ==="
@@ -403,20 +414,12 @@ class ToolRegistry(
                 val name = call.getString("name")
                 val prompt = call.getString("prompt")
                 val autoLong = if (call.args.has("auto_long_session")) call.getBoolean("auto_long_session", true) else true
+                val forceNew = if (call.args.has("force_new")) call.getBoolean("force_new", false) else false
                 val s = BrainStore.get(context).findAgySession(name)
                 if (s == null) {
                     val avail = BrainStore.get(context).listAgySessions().joinToString(", ") { it.name }.ifEmpty { "none" }
                     ToolResult(call.id, call.name, false, "No agy session named \"$name\". Available: $avail")
                 } else {
-                    val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
-                    val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "$workDir/.jarvis_status.json" })
-                    val fullPrompt = if (prompt.isNotBlank()) "$prompt\n\n[STATUS UPDATE RULE: $rule]" else ""
-                    val promptB64 = android.util.Base64.encodeToString(fullPrompt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                    val launchCmd = if (fullPrompt.isNotBlank()) {
-                        "cd '$workDir' 2>/dev/null || true; MSG=$(echo '$promptB64' | base64 -d); ${s.command} -i \"${'$'}MSG\""
-                    } else {
-                        "cd '$workDir' 2>/dev/null || true; ${s.command}"
-                    }
                     if (autoLong) {
                         val cfg = memory.loadConfig()
                         memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
@@ -430,16 +433,46 @@ class ToolRegistry(
                             )
                         }
                     }
-                    termux.openTermux()
-                    delay(800)
-                    val res = termux.runCommand(call.id, launchCmd, workDir = workDir, background = false)
-                    val note = if (autoLong) " (plain Termux, Real-Time ON, MaxSteps>=250, long Goal active!)" else ""
-                    ToolResult(
-                        call.id,
-                        call.name,
-                        res.ok,
-                        "Launched plain agy session '${s.name}' in Termux$note. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch it respond — NEVER sit idle; either wait for output or ask the user (expect_reply=true)!"
-                    )
+                    // Check if this agy conversation is ALREADY active so we never overwrite or duplicate it!
+                    val runningPids = if (!forceNew) termux.findRunningAgyPids(s.command) else emptyList()
+                    if (runningPids.isNotEmpty()) {
+                        termux.openTermux()
+                        delay(600)
+                        val pidStr = runningPids.joinToString(", ")
+                        ToolResult(
+                            call.id,
+                            call.name,
+                            true,
+                            "Session '${s.name}' is ALREADY ACTIVE (PID $pidStr)! Switched back to Termux WITHOUT overwriting or starting a duplicate (swipe Termux's left edge if another tab is showing). Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":30} to see its screen or agy_send to reply. (Pass force_new=true only if you intentionally want a second fresh tab.)"
+                        )
+                    } else {
+                        val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
+                        val safeLabel = s.name.replace("'", "")
+                        val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "$workDir/.jarvis_status.json" })
+                        val fullPrompt = if (prompt.isNotBlank()) "$prompt\n\n[STATUS UPDATE RULE: $rule]" else ""
+                        val promptB64 = android.util.Base64.encodeToString(fullPrompt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                        val launchCmd = if (fullPrompt.isNotBlank()) {
+                            "echo '=== AGY SESSION: $safeLabel ==='; cd '$workDir' 2>/dev/null || true; MSG=$(echo '$promptB64' | base64 -d); ${s.command} -i \"${'$'}MSG\""
+                        } else {
+                            "echo '=== AGY SESSION: $safeLabel ==='; cd '$workDir' 2>/dev/null || true; ${s.command}"
+                        }
+                        termux.openTermux()
+                        delay(550)
+                        val res = termux.runCommand(
+                            call.id,
+                            launchCmd,
+                            workDir = workDir,
+                            background = false,
+                            sessionAction = TermuxBridge.SESSION_ACTION_SWITCH_NEW
+                        )
+                        val note = if (autoLong) " (NEW plain Termux tab, Real-Time ON, MaxSteps>=250, long Goal active!)" else " (NEW plain Termux tab)"
+                        ToolResult(
+                            call.id,
+                            call.name,
+                            res.ok,
+                            "Launched agy session '${s.name}' in Termux$note. Never overwrites active sessions. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch it respond — NEVER sit idle; either wait for output or ask the user (expect_reply=true)!"
+                        )
+                    }
                 }
             }
 
@@ -469,7 +502,7 @@ class ToolRegistry(
                         ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux.")
                     } else {
                         delay(300)
-                        val sent = access.pressTermuxEnter()
+                        val sent = pressTermuxEnterWithWake(access)
                         delay(700)
                         val sigAfter = access.getScreenSignature()
                         val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
@@ -478,11 +511,11 @@ class ToolRegistry(
                         } else if (sent) {
                             // Try one more Enter hit just in case the first only dismissed a highlight
                             delay(250)
-                            access.pressTermuxEnter()
+                            pressTermuxEnterWithWake(access)
                             delay(600)
                             ToolResult(call.id, call.name, true, "Pasted & pressed Enter twice into '${s.name}'. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to check if agy started responding.")
                         } else {
-                            ToolResult(call.id, call.name, false, "Pasted into Termux prompt, BUT Enter failed! Call press_enter or ask user to tap Enter.")
+                            ToolResult(call.id, call.name, false, "Pasted into Termux prompt, BUT Enter failed even after waking keyboard! Call press_enter or ask user to tap Enter.")
                         }
                     }
                 }
@@ -1204,5 +1237,19 @@ class ToolRegistry(
 
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
+    }
+
+    /**
+     * Presses Enter in Termux, and if Gboard auto-hid during a long agy run, taps Termux once
+     * to wake the soft keyboard, waits 450ms, and retries once.
+     */
+    private suspend fun pressTermuxEnterWithWake(access: x24AccessibilityService): Boolean {
+        if (access.pressTermuxEnter()) return true
+        if (access.getCurrentPackageName() == TermuxBridge.TERMUX_PACKAGE) {
+            access.wakeTermuxKeyboard()
+            delay(450)
+            if (access.pressTermuxEnter()) return true
+        }
+        return false
     }
 }

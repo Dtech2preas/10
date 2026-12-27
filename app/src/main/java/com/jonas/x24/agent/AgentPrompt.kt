@@ -33,9 +33,9 @@ Termux (NEVER use input_text/press_enter/tap_element on Termux's canvas!):
 - run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Execute a shell command via Termux RUN_COMMAND (background=true is silent & returns stdout/stderr/exit_code; do NOT pair open_termux() with simple background commands unless the user asks to open Termux!).
 - termux_type {"text": string, "execute"?: boolean} -> Paste/type text directly onto Termux's prompt WITHOUT pressing Enter (execute=false), OR execute visibly inside Termux (execute=true).
 Agy Project Sessions (plain visible Termux — NO tmux! Auto enables Real-Time & long Goal!):
-- agy_list {} -> List saved agy project sessions.
-- agy_status {"name": string} -> Read the session's status JSON + latest git commits.
-- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean} -> Open plain Termux VISIBLY, run the agy command directly (with optional -i prompt + hardcoded status-JSON rule), and turn ON Real-Time + long Goal!
+- agy_list {} -> List saved agy project sessions and whether each is ACTIVE (running PID) or IDLE.
+- agy_status {"name": string} -> Check if the session is ACTIVE/IDLE, plus read its status JSON & latest git commits.
+- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean, "force_new"?: boolean} -> First checks if already ACTIVE (if so, switches back to Termux without overwriting or duplicating!). Otherwise opens a BRAND-NEW plain Termux session tab, runs agy directly (with optional -i prompt + status-JSON rule), and turns ON Real-Time + long Goal!
 - agy_send {"name": string, "message": string, "include_status_rule"?: boolean} -> Paste & send into the live plain Termux agy session.
 - agy_read_output {"name": string, "wait_seconds"?: number} -> Watch Termux screen directly until output settles (up to 180s). During an active agy session NEVER sit idle — either execute, wait for agy output, OR listen to the user (expect_reply=true) until complete_goal!
 - agy_stop {"name": string} -> Cancel supervising the agy session.

@@ -49,7 +49,8 @@ class TermuxBridge(private val context: Context) {
         command: String,
         workDir: String = TERMUX_HOME,
         background: Boolean = true,
-        timeoutMs: Long = 90_000L
+        timeoutMs: Long = 90_000L,
+        sessionAction: String = if (background) SESSION_ACTION_KEEP_BG else SESSION_ACTION_SWITCH_NEW
     ): ToolResult {
         if (!isTermuxInstalled()) {
             return ToolResult(toolCallId, "run_termux", false, "Termux is not installed.")
@@ -82,7 +83,7 @@ class TermuxBridge(private val context: Context) {
             putExtra(EXTRA_ARGUMENTS, arrayOf("-lc", cleanCmd))
             putExtra(EXTRA_WORKDIR, resolvedWorkDir)
             putExtra(EXTRA_BACKGROUND, background)
-            putExtra(EXTRA_SESSION_ACTION, "0")
+            putExtra(EXTRA_SESSION_ACTION, sessionAction)
             if (background) {
                 val resultIntent = Intent(context, TermuxResultReceiver::class.java).apply {
                     action = TermuxResultReceiver.ACTION_TERMUX_RESULT
@@ -155,6 +156,46 @@ class TermuxBridge(private val context: Context) {
         }
     }
 
+    /**
+     * Checks via `ps` whether the given agy command's conversation ID is currently running.
+     * Filters out bash -lc/awk/grep so the check never false-positives on itself.
+     */
+    suspend fun findRunningAgyPids(command: String): List<String> {
+        val convId = extractConversationId(command) ?: return emptyList()
+        val d = '$'
+        val script = "ps -eo pid,args 2>/dev/null | awk -v id=\"$convId\" '${d}0 ~ /\\/agy/ && index(${d}0, id) > 0 && ${d}0 !~ /bash -lc|awk |grep / {print ${d}1}'"
+        val res = runCommand("agy_pid_chk", script, background = true, timeoutMs = 7_000L)
+        if (!res.ok) return emptyList()
+        return extractStdoutLines(res.output).mapNotNull { line ->
+            line.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        }
+    }
+
+    /**
+     * Returns a map of conversationId -> list of live PIDs for all currently running agy sessions.
+     */
+    suspend fun listActiveAgyConvMap(): Map<String, List<String>> {
+        val d = '$'
+        val script = "ps -eo pid,args 2>/dev/null | awk '${d}0 ~ /\\/agy/ && ${d}0 ~ /--conversation/ && ${d}0 !~ /bash -lc|awk |grep / {print ${d}0}'"
+        val res = runCommand("agy_pid_map", script, background = true, timeoutMs = 7_000L)
+        if (!res.ok) return emptyMap()
+        val map = mutableMapOf<String, MutableList<String>>()
+        for (line in extractStdoutLines(res.output)) {
+            val trimmed = line.trim()
+            val pid = trimmed.substringBefore(" ").takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: continue
+            val convId = extractConversationId(trimmed) ?: continue
+            map.getOrPut(convId.lowercase()) { mutableListOf() }.add(pid)
+        }
+        return map
+    }
+
+    private fun extractStdoutLines(formatted: String): List<String> {
+        val marker = "stdout:\n"
+        if (!formatted.contains(marker)) return emptyList()
+        val body = formatted.substringAfter(marker).substringBefore("\nstderr:")
+        return body.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
     companion object {
         const val TERMUX_PACKAGE = "com.termux"
         const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"
@@ -169,6 +210,20 @@ class TermuxBridge(private val context: Context) {
         const val EXTRA_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
         const val EXTRA_SESSION_ACTION = "com.termux.RUN_COMMAND_SESSION_ACTION"
         const val EXTRA_PENDING_INTENT = "com.termux.RUN_COMMAND_PENDING_INTENT"
+
+        /** Creates a brand-new Termux session tab & switches to it (never overwrites active sessions). */
+        const val SESSION_ACTION_SWITCH_NEW = "0"
+        /** Creates a brand-new Termux session tab in the drawer & keeps current tab visible. */
+        const val SESSION_ACTION_KEEP_OPEN = "1"
+        /** Creates a brand-new Termux session tab & switches without forcing Termux UI open. */
+        const val SESSION_ACTION_SWITCH_BG = "2"
+        /** Keeps current tab visible & runs quietly in background without opening Termux UI. */
+        const val SESSION_ACTION_KEEP_BG = "3"
+
+        private val CONV_ID_REGEX = Regex("--conversation[=\\s]+([a-fA-F0-9-]{8,})")
+
+        fun extractConversationId(command: String): String? =
+            CONV_ID_REGEX.find(command)?.groupValues?.getOrNull(1)?.lowercase()
 
         const val SETUP_SNIPPET =
             "mkdir -p ~/.termux && grep -qxF 'allow-external-apps = true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps = true' >> ~/.termux/termux.properties && termux-reload-settings"

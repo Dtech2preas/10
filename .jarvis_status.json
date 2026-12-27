@@ -1,16 +1,14 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.5-jarvis (code 31)",
-  "latest_commit": "5b96311",
-  "repo": "Dtech2preas/10",
-  "branch": "x24-android-assistant-12186889678422729937",
+  "version": "3.8.6-jarvis",
+  "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Bulletproof 3-spot Termux Paste retry (pasteMenuInTermux), smarter 4.2s/6.5s agy_read_output settle while busy/searching, and preserve latest TOOL_RESULTS during history compaction.",
+  "current_goal": "Seed 'quiz n api' agy session, add instant short triggers (RUN J, RUN T, RUN QA) skipping JSON/git memo on launch, non-overwriting new Termux session tabs + active PID checks, and auto-wake keyboard before pressTermuxEnter().",
   "next_steps": [
-    "Install Jarvis-v3.8.5-signed.apk",
-    "Test multi-turn live conversation with 'test' sandbox agy session"
+    "Wait for GitHub Actions signed APK build for v3.8.6 (code 32).",
+    "Download & verify ~/storage/downloads/Jarvis-v3.8.6-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.5-signed.apk",
-  "updated_at": "2026-12-27T12:41:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.8.6-signed.apk",
+  "updated_at": "2026-12-27T13:11:00Z"
 }

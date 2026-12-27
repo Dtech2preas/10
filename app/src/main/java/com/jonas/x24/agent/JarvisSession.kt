@@ -235,13 +235,28 @@ object JarvisSession : AgentListener {
                     postLocalAssistantMessage(msg, speakIfEnabled = true)
                     return
                 }
+                val shortAgyMap = mapOf(
+                    "j" to "jarvis",
+                    "jay" to "jarvis",
+                    "t" to "test",
+                    "tee" to "test",
+                    "qa" to "quiz n api",
+                    "q a" to "quiz n api",
+                    "qna" to "quiz n api",
+                    "q n a" to "quiz n api",
+                    "quiz" to "quiz n api"
+                )
+                val normShortAgy = lowerAgy.replace(Regex("[.!?,'\"]+"), "").replace(Regex("\\s+"), " ").trim()
+                val shortAgyMatch = Regex("^run\\s+(j|jay|t|tee|qa|q a|qna|q n a|quiz)$").find(normShortAgy)
                 val agyLaunchRegex = Regex("^(?:run|open|start|launch)\\s+(?:the\\s+)?(?:termux|teenux|termex|agy)\\s+(?:session\\s+)?(.+)$")
                 val agyMatch = agyLaunchRegex.find(lowerAgy)
-                if (agyMatch != null) {
-                    val target = agyMatch.groupValues[1].trim()
-                    val s = BrainStore.get(ctx).findAgySession(target)
+                val resolvedTarget = shortAgyMatch?.groupValues?.get(1)?.let { shortAgyMap[it] }
+                    ?: agyMatch?.groupValues?.get(1)?.trim()
+                if (resolvedTarget != null) {
+                    val s = BrainStore.get(ctx).findAgySession(resolvedTarget)
                     if (s != null) {
-                        DiagnosticLog.log("AGY", "Plain Termux launch '${s.name}' (no tmux)")
+                        DiagnosticLog.log("AGY", "Fast plain Termux launch '${s.name}' (trigger='$clean')")
+                        cancelPendingAgyMemo()
                         items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
                         uiListeners.forEach { it.onAddItem(items.last()) }
                         scope.launch {
@@ -258,35 +273,40 @@ object JarvisSession : AgentListener {
 
                             val tBridge = TermuxBridge(ctx)
                             val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
-                            val jsonPath = s.statusJsonPath.ifBlank { "$workDir/.jarvis_status.json" }
 
-                            // Open plain Termux and launch agy directly (NO tmux!)
-                            tBridge.openTermux()
-                            kotlinx.coroutines.delay(700)
-                            val plainCmd = "cd '$workDir' 2>/dev/null || true; ${s.command}"
-                            tBridge.runCommand("agy_fast", plainCmd, workDir = workDir, background = false)
-
-                            // Silently grab status JSON + latest git commit for the silence fallback briefing!
-                            val briefScript = "echo '===JSON==='; [ -f '$jsonPath' ] && cat '$jsonPath' || true; echo ''; echo '===GIT==='; [ -d '$workDir/.git' ] && git -C '$workDir' log -1 --oneline || true"
-                            val briefRes = tBridge.runCommand("agy_brief", briefScript, workDir = workDir, background = true, timeoutMs = 10_000L)
-                            val briefing = formatAgyBriefing(s.name, briefRes.output)
-
-                            postLocalAssistantMessage("Opened '${s.name}' in Termux (plain mode, Real-Time & Goal ON). Tell me what to do — or stay silent to hear the latest build memo.", speakIfEnabled = false)
-                            if (memory.loadConfig().voiceOut) {
-                                onSpeak("Opened ${s.name}. What should we do?", true)
+                            // Check if this agy conversation is ALREADY running so we never overwrite or duplicate it!
+                            val runningPids = tBridge.findRunningAgyPids(s.command)
+                            val alreadyActive = runningPids.isNotEmpty()
+                            if (alreadyActive) {
+                                DiagnosticLog.log("AGY", "Session '${s.name}' already active (PID=${runningPids.joinToString(",")}) — returning to Termux")
+                                tBridge.openTermux()
+                                val pidStr = runningPids.joinToString(", ")
+                                postLocalAssistantMessage("'${s.name}' is already active (PID $pidStr). Switched back to Termux.", speakIfEnabled = false)
+                                if (memory.loadConfig().voiceOut) {
+                                    onSpeak("${s.name} is active. Ready.", true)
+                                } else {
+                                    triggerAutoListen(false)
+                                }
                             } else {
-                                triggerAutoListen(false)
-                            }
-                            // If the user doesn't speak within 9 seconds, read the full memo + latest build and re-open mic!
-                            cancelPendingAgyMemo()
-                            val memoTask = Runnable {
-                                if (!isRunning && pendingConfirmId == null) {
-                                    DiagnosticLog.log("AGY", "User silent after launch -> reading memo & latest build for '${s.name}'")
-                                    postLocalAssistantMessage(briefing, speakIfEnabled = true, expectReply = true)
+                                // Open a BRAND-NEW plain Termux session tab (NO tmux, never overwrites active sessions!)
+                                tBridge.openTermux()
+                                kotlinx.coroutines.delay(550)
+                                val safeLabel = s.name.replace("'", "")
+                                val plainCmd = "echo '=== AGY SESSION: $safeLabel ==='; cd '$workDir' 2>/dev/null || true; ${s.command}"
+                                tBridge.runCommand(
+                                    "agy_fast",
+                                    plainCmd,
+                                    workDir = workDir,
+                                    background = false,
+                                    sessionAction = TermuxBridge.SESSION_ACTION_SWITCH_NEW
+                                )
+                                postLocalAssistantMessage("Opened '${s.name}' in a new Termux tab. Ready for your instructions.", speakIfEnabled = false)
+                                if (memory.loadConfig().voiceOut) {
+                                    onSpeak("Opened ${s.name}. Ready.", true)
+                                } else {
+                                    triggerAutoListen(false)
                                 }
                             }
-                            pendingAgyMemoRunnable = memoTask
-                            goalHandler.postDelayed(memoTask, 9_500L)
                         }
                         return
                     }
