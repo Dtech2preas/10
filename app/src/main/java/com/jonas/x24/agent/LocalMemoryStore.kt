@@ -165,7 +165,7 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"
 
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-        const val DEFAULT_AZURE_MODEL = "gpt-4o-mini"
+        const val DEFAULT_AZURE_MODEL = "gpt-5.4-mini"
         const val DEFAULT_WORKER_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
         const val DEFAULT_WORKER_VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
         const val DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"

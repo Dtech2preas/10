@@ -285,10 +285,10 @@ class SettingsActivity : AppCompatActivity() {
                     tilVisionModel.visibility = View.GONE
                     btnFetchModels.visibility = View.GONE
                     hsvGeminiPresets.visibility = View.GONE
-                    tilEndpoint.hint = "Azure Endpoint URL (resource or full chat/completions)"
-                    tilApiKey.hint = "Azure API Key"
-                    tilModel.hint = "Deployment / Model Name"
-                    tvProviderHint.text = "Calls your Azure OpenAI / AI Foundry deployment directly with api-key header."
+                    tilEndpoint.hint = "Microsoft Foundry / Azure OpenAI Endpoint URL"
+                    tilApiKey.hint = "Azure / Foundry API Key"
+                    tilModel.hint = "Deployment Name (e.g. gpt-5.4-mini)"
+                    tvProviderHint.text = "Paste your .../openai/v1 endpoint (not /api/projects/...), API key, and deployment name."
                 }
                 AiProvider.WORKER -> {
                     tilEndpoint.visibility = View.VISIBLE

@@ -308,7 +308,7 @@ class AgentClient(private val context: Context? = null) {
         }
     }
 
-    // --- Azure AI / Azure OpenAI ---
+    // --- Microsoft Foundry / Azure AI / Azure OpenAI ---
 
     private fun callAzure(
         config: AgentConfig,
@@ -318,32 +318,51 @@ class AgentClient(private val context: Context? = null) {
         memoryNotes: String,
         appLayoutMemory: String,
         screenshotBase64: String?,
-        recentChanges: String = ""
+        recentChanges: String = "",
+        legacyMode: Boolean = false,
+        forceCompletionTokens: Boolean = false,
+        skipReasoningEffort: Boolean = false,
+        skipTemperature: Boolean = false,
+        isRetry: Boolean = false
     ): AgentApiResponse {
         val rawEndpoint = config.workerUrl.trim().trimEnd('/')
         val apiKey = config.apiKey.trim()
         if (rawEndpoint.isEmpty() || apiKey.isEmpty()) {
             return AgentApiResponse(
-                reply = "Set both Azure Endpoint URL and API key in Jarvis → Config first.",
+                reply = "Set both Azure / Foundry Endpoint URL and API key in Jarvis → Config first.",
                 toolCalls = emptyList(),
                 done = true,
                 rawError = "Missing Azure config"
             )
         }
 
+        if (rawEndpoint.contains("/api/projects/")) {
+            return AgentApiResponse(
+                reply = "That's your Project endpoint. Use the 'Azure OpenAI endpoint' ending in /openai/v1 from Microsoft Foundry.",
+                toolCalls = emptyList(),
+                done = true,
+                rawError = "Wrong Foundry URL: used /api/projects/ instead of /openai/v1"
+            )
+        }
+
         val model = config.model.trim().ifEmpty { LocalMemoryStore.DEFAULT_AZURE_MODEL }
         val url = when {
             rawEndpoint.contains("/chat/completions") -> rawEndpoint
+            rawEndpoint.contains("/openai/v1") -> "$rawEndpoint/chat/completions"
             rawEndpoint.contains("openai.azure.com") ->
                 "$rawEndpoint/openai/deployments/$model/chat/completions?api-version=2024-10-21"
             else -> "$rawEndpoint/models/chat/completions?api-version=2024-05-01-preview"
         }
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges)
+        // Keep system message 100% STATIC so Foundry/Azure automatic prompt caching hits ($0.075/1M on gpt-5.4-mini!)
+        val staticSystemPrompt = AgentPrompt.buildStaticSystemPrompt()
+        val dynamicContext = AgentPrompt.buildDynamicContextBlock(
+            screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges
+        )
         val messages = JsonArray().apply {
             add(JsonObject().apply {
                 addProperty("role", "system")
-                addProperty("content", systemPrompt)
+                addProperty("content", staticSystemPrompt)
             })
         }
 
@@ -351,15 +370,45 @@ class AgentClient(private val context: Context? = null) {
             val msg = history.get(i).takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val role = msg.get("role")?.asString ?: "user"
             val text = msg.get("content")?.asString.orEmpty()
-            val isLastUser = !screenshotBase64.isNullOrBlank() && i == history.size() - 1 && role == "user"
-            if (isLastUser) {
-                val cleanB64 = screenshotBase64!!.replace(Regex("^data:image/\\w+;base64,"), "")
-                messages.add(JsonObject().apply {
-                    addProperty("role", "user")
+            messages.add(JsonObject().apply {
+                addProperty("role", role)
+                addProperty("content", text)
+            })
+        }
+
+        // Attach dynamic context (and optional screenshot) ONLY to the latest user turn
+        val hasLastUser = messages.size() > 1 &&
+            messages.get(messages.size() - 1).asJsonObject.get("role")?.asString == "user"
+        if (hasLastUser) {
+            val lastObj = messages.get(messages.size() - 1).asJsonObject
+            val existing = lastObj.get("content")?.asString.orEmpty()
+            val merged = "$existing\n\n$dynamicContext"
+            if (!screenshotBase64.isNullOrBlank()) {
+                val cleanB64 = screenshotBase64.replace(Regex("^data:image/\\w+;base64,"), "")
+                lastObj.add("content", JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("type", "text")
+                        addProperty("text", merged)
+                    })
+                    add(JsonObject().apply {
+                        addProperty("type", "image_url")
+                        add("image_url", JsonObject().apply {
+                            addProperty("url", "data:image/jpeg;base64,$cleanB64")
+                        })
+                    })
+                })
+            } else {
+                lastObj.addProperty("content", merged)
+            }
+        } else {
+            val userObj = JsonObject().apply {
+                addProperty("role", "user")
+                if (!screenshotBase64.isNullOrBlank()) {
+                    val cleanB64 = screenshotBase64.replace(Regex("^data:image/\\w+;base64,"), "")
                     add("content", JsonArray().apply {
                         add(JsonObject().apply {
                             addProperty("type", "text")
-                            addProperty("text", text)
+                            addProperty("text", dynamicContext)
                         })
                         add(JsonObject().apply {
                             addProperty("type", "image_url")
@@ -368,13 +417,21 @@ class AgentClient(private val context: Context? = null) {
                             })
                         })
                     })
-                })
-            } else {
-                messages.add(JsonObject().apply {
-                    addProperty("role", role)
-                    addProperty("content", text)
-                })
+                } else {
+                    addProperty("content", dynamicContext)
+                }
             }
+            messages.add(userObj)
+        }
+
+        val mLower = model.lowercase()
+        val isModernModel = !legacyMode &&
+            (forceCompletionTokens || Regex("^(gpt-5|gpt-6|o[134])").containsMatchIn(mLower))
+        val desiredEffort = when (config.thinkingLevel.trim().lowercase()) {
+            "low" -> "low"
+            "medium" -> "medium"
+            "high" -> "high"
+            else -> "none"
         }
 
         val payload = JsonObject().apply {
@@ -382,8 +439,20 @@ class AgentClient(private val context: Context? = null) {
                 addProperty("model", model)
             }
             add("messages", messages)
-            addProperty("temperature", 0.2)
-            addProperty("max_tokens", 1024)
+            if (isModernModel) {
+                addProperty("max_completion_tokens", 4096)
+                if (!skipReasoningEffort) {
+                    addProperty("reasoning_effort", desiredEffort)
+                }
+                if (desiredEffort == "none" && !skipTemperature) {
+                    addProperty("temperature", 0.2)
+                }
+            } else {
+                addProperty("max_tokens", 2048)
+                if (!skipTemperature) {
+                    addProperty("temperature", 0.2)
+                }
+            }
             add("response_format", JsonObject().apply { addProperty("type", "json_object") })
         }
 
@@ -394,21 +463,69 @@ class AgentClient(private val context: Context? = null) {
             .build()
 
         return try {
-            client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val errMsg = extractApiError(body) ?: body.take(220)
-                    return AgentApiResponse("Azure AI HTTP ${resp.code}: $errMsg", emptyList(), true, body)
+            val call = client.newCall(request)
+            activeCall = call
+            try {
+                call.execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errMsg = extractApiError(body) ?: body.take(220)
+                        if (resp.code == 429 && context != null) {
+                            GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
+                        }
+                        if (resp.code == 400) {
+                            if (errMsg.contains("reasoning_effort", true) && !skipReasoningEffort) {
+                                DiagnosticLog.log("REQ", "Azure model $model rejected reasoning_effort=$desiredEffort; retrying without it")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode, forceCompletionTokens, skipReasoningEffort = true, skipTemperature = skipTemperature, isRetry = isRetry)
+                            }
+                            if (errMsg.contains("temperature", true) && !skipTemperature) {
+                                DiagnosticLog.log("REQ", "Azure model $model rejected temperature; retrying without it")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode, forceCompletionTokens, skipReasoningEffort = skipReasoningEffort, skipTemperature = true, isRetry = isRetry)
+                            }
+                            if (errMsg.contains("max_tokens", true) && !legacyMode && !isModernModel) {
+                                DiagnosticLog.log("REQ", "Azure model $model rejected max_tokens; retrying with max_completion_tokens")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode = false, forceCompletionTokens = true, skipReasoningEffort = true, skipTemperature = true, isRetry = isRetry)
+                            }
+                            if (errMsg.contains("max_completion_tokens", true) && !legacyMode) {
+                                DiagnosticLog.log("REQ", "Azure model $model rejected max_completion_tokens; retrying with legacy max_tokens")
+                                return callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode = true, forceCompletionTokens = false, skipReasoningEffort = true, skipTemperature = skipTemperature, isRetry = isRetry)
+                            }
+                        }
+                        return AgentApiResponse("Azure AI HTTP ${resp.code}: $errMsg", emptyList(), true, body)
+                    }
+                    val root = JsonParser.parseString(body).asJsonObject
+                    if (context != null && root.has("usage") && root.get("usage").isJsonObject) {
+                        val u = root.getAsJsonObject("usage")
+                        val inTok = u.get("prompt_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                        val completionTok = u.get("completion_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                        val cachedTok = u.getAsJsonObject("prompt_tokens_details")
+                            ?.get("cached_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                        val thoughtTok = u.getAsJsonObject("completion_tokens_details")
+                            ?.get("reasoning_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                        // OpenAI/Azure completion_tokens ALREADY includes reasoning_tokens — don't double-count!
+                        val visibleOutTok = (completionTok - thoughtTok).coerceAtLeast(0)
+                        val cost = TokenTracker.record(context, model, inTok, visibleOutTok, cachedTok, thoughtTok)
+                        lastUsageLog = String.format(java.util.Locale.US, "in=%d cache=%d out=%d think=%d $%.5f", inTok, cachedTok, visibleOutTok, thoughtTok, cost)
+                    }
+                    val content = root.getAsJsonArray("choices")
+                        ?.get(0)?.asJsonObject
+                        ?.getAsJsonObject("message")
+                        ?.get("content")?.asString.orEmpty()
+                    AgentPrompt.extractStructuredJson(content)
                 }
-                val root = JsonParser.parseString(body).asJsonObject
-                val content = root.getAsJsonArray("choices")
-                    ?.get(0)?.asJsonObject
-                    ?.getAsJsonObject("message")
-                    ?.get("content")?.asString.orEmpty()
-                AgentPrompt.extractStructuredJson(content)
+            } finally {
+                if (activeCall === call) activeCall = null
             }
         } catch (e: Exception) {
-            AgentApiResponse("Could not reach Azure AI: ${e.message}", emptyList(), true, e.message)
+            if (e is java.io.IOException && e.message?.contains("Canceled", true) == true) {
+                AgentApiResponse("", emptyList(), true, "Cancelled")
+            } else if (!isRetry && (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException)) {
+                DiagnosticLog.log("REQ", "Azure transient network error (${e.javaClass.simpleName}) — retrying once in 1.5s")
+                try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
+                callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, legacyMode, forceCompletionTokens, skipReasoningEffort, skipTemperature, isRetry = true)
+            } else {
+                AgentApiResponse("Could not reach Azure AI: ${e.message}", emptyList(), true, e.message)
+            }
         }
     }
 
