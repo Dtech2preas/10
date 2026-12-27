@@ -41,7 +41,8 @@ class LocalMemoryStore(context: Context) {
             shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, false),
             ignoredNotifPackages = prefs.getString(KEY_IGNORED_NOTIF_PKGS, "") ?: "",
             realtimeMode = prefs.getBoolean(KEY_REALTIME_MODE, false),
-            readNotifsAloud = prefs.getBoolean(KEY_READ_NOTIFS_ALOUD, false)
+            readNotifsAloud = prefs.getBoolean(KEY_READ_NOTIFS_ALOUD, false),
+            thinkingLevel = prefs.getString(KEY_THINKING_LEVEL, "minimal")?.takeIf { it.isNotBlank() } ?: "minimal"
         )
     }
 
@@ -70,6 +71,7 @@ class LocalMemoryStore(context: Context) {
             .putString(KEY_IGNORED_NOTIF_PKGS, config.ignoredNotifPackages.trim())
             .putBoolean(KEY_REALTIME_MODE, config.realtimeMode)
             .putBoolean(KEY_READ_NOTIFS_ALOUD, config.readNotifsAloud)
+            .putString(KEY_THINKING_LEVEL, config.thinkingLevel.trim().lowercase().ifEmpty { "minimal" })
             .apply()
     }
 
@@ -157,6 +159,7 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs"
         private const val KEY_REALTIME_MODE = "realtime_mode"
         private const val KEY_READ_NOTIFS_ALOUD = "read_notifs_aloud"
+        private const val KEY_THINKING_LEVEL = "thinking_level"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"

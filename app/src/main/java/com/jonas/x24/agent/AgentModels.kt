@@ -46,7 +46,8 @@ data class AgentConfig(
     val shakeEnabled: Boolean = false,
     val ignoredNotifPackages: String = "",
     val realtimeMode: Boolean = false,
-    val readNotifsAloud: Boolean = false
+    val readNotifsAloud: Boolean = false,
+    val thinkingLevel: String = "minimal"
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

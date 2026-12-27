@@ -44,6 +44,7 @@ class SettingsActivity : AppCompatActivity() {
     private var selectedTtsEngine: TtsEngine = TtsEngine.ANDROID_TTS
     private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
     private var selectedAndroidVoice: String = ""
+    private var selectedThinkingLevel: String = "minimal"
 
     private val importBackupLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -67,6 +68,7 @@ class SettingsActivity : AppCompatActivity() {
         selectedTtsEngine = cfg.ttsEngine
         selectedGeminiVoice = cfg.ttsVoice
         selectedAndroidVoice = cfg.androidVoiceName
+        selectedThinkingLevel = cfg.thinkingLevel
 
         val cgProvider = findViewById<ChipGroup>(R.id.cgProvider)
         val chipGemini = findViewById<Chip>(R.id.chipGemini)
@@ -86,6 +88,21 @@ class SettingsActivity : AppCompatActivity() {
         val btnFetchModels = findViewById<Button>(R.id.btnFetchModels)
         val etVisionModel = findViewById<TextInputEditText>(R.id.etVisionModel)
         val etMaxSteps = findViewById<TextInputEditText>(R.id.etMaxSteps)
+        val cgThinkingLevel = findViewById<ChipGroup>(R.id.cgThinkingLevel)
+        when (selectedThinkingLevel.lowercase()) {
+            "low" -> findViewById<Chip>(R.id.chipThinkLow).isChecked = true
+            "medium" -> findViewById<Chip>(R.id.chipThinkMedium).isChecked = true
+            "high" -> findViewById<Chip>(R.id.chipThinkHigh).isChecked = true
+            else -> findViewById<Chip>(R.id.chipThinkMinimal).isChecked = true
+        }
+        cgThinkingLevel.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedThinkingLevel = when (checkedIds.firstOrNull()) {
+                R.id.chipThinkLow -> "low"
+                R.id.chipThinkMedium -> "medium"
+                R.id.chipThinkHigh -> "high"
+                else -> "minimal"
+            }
+        }
         val swConfirm = findViewById<MaterialSwitch>(R.id.swConfirmSensitive)
         val swAutoScreen = findViewById<MaterialSwitch>(R.id.swAutoReadScreen)
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
@@ -239,7 +256,8 @@ class SettingsActivity : AppCompatActivity() {
             shakeEnabled = swShake.isChecked,
             ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty(),
             realtimeMode = cfg.realtimeMode,
-            readNotifsAloud = swReadNotifsAloud.isChecked
+            readNotifsAloud = swReadNotifsAloud.isChecked,
+            thinkingLevel = selectedThinkingLevel
         )
 
         btnTestVoice.setOnClickListener {

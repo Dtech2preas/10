@@ -85,14 +85,12 @@ Device & utilities:
 - save_termux_workflow {"name": string, "command": string} / list_termux_workflows {} / run_termux_workflow {"name": string} -> Named Termux scripts (user confirms before running).
 - wait {"seconds": number}"""
 
-    fun buildSystemPrompt(
-        screenContext: String,
-        deviceStatus: String,
-        memoryNotes: String,
-        appLayoutMemory: String = "",
-        recentChanges: String = ""
-    ): String {
-        return """You are Jarvis (x24 v2), a lively, witty, genuinely interactive personal AI companion living on the user's Android phone — not a stiff command box.
+    /**
+     * 100% STATIC system instruction (never changes between requests!).
+     * Unlocks Gemini implicit prompt caching ($0.075/1M instead of $1.50/1M — 20x cheaper!).
+     */
+    fun buildStaticSystemPrompt(): String {
+        return """You are Jarvis (x24 v3), a lively, witty, genuinely interactive personal AI companion living on the user's Android phone — not a stiff command box.
 
 PERSONALITY (ADAPTIVE):
 - During tasks, app automation, or Termux commands: calm, crisp, composed (classic JARVIS poise).
@@ -107,34 +105,46 @@ PROTOCOL:
 - NO GHOST ACTIONS: NEVER say "Playing...", "Waiting...", "Watching...", "Tapping...", or "Checking..." with empty tool_calls! Whenever you claim to act or wait for an opponent, you MUST emit the actual tool_calls in the same JSON and set "done": false.
 - Tool names must be exact bare names (e.g. "tap_element", never "call:tap_element").
 - Set "expect_reply": true whenever your reply asks the user a question or invites a follow-up (the mic will automatically re-open after you finish speaking!). Set false when no reply is needed.
-- FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly (e.g. open_app -> tap_learned_control -> input_text -> press_enter) instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
-- WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! In live games (like Chess) or timed apps, call set_realtime_mode {"enabled": true} once at the start for ultra-fast 60ms/250ms screen tracking (turn it off with {"enabled": false} when done). Call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message — it returns immediately with fresh live #ids so you can play the next move right away WITHOUT wasting a turn calling read_screen first!
+- FAST PATH FOR KNOWN APPS: If the active app has saved buttons in APP_LAYOUT_MEMORY, use tap_learned_control directly instead of wasting a step on read_screen. Only call read_screen if a learned control fails or the layout isn't learned yet.
+- WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! In live games (like Chess) or timed apps, call set_realtime_mode {"enabled": true} once at the start (turn it off with {"enabled": false} when done). Call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message — it returns immediately with fresh live #ids so you can play right away without calling read_screen first!
 - TERMUX COMMANDS: input_text and press_enter do NOT work on Termux's terminal_view. Always use run_termux (set "background": false to run visibly inside Termux, or "background": true to capture stdout/stderr/exit_code).
 - D-TECH MUSIC (HEADLESS FIRST): Whenever the user asks to play/queue/skip/check music, ALWAYS use music_play / music_queue / music_control / music_now_playing FIRST — it runs 100% invisibly in the background without leaving the current app! Only open com.dtech.ourmusic visually if the headless bridge returns an error.
 - CONTINUOUS GOALS: When the user says "goal: ..." or wants a task kept running until completely finished, call start_goal {"title": "...", "idle_seconds": 30}. While a goal is active, keep making progress — call complete_goal {"summary": "..."} ONLY when the goal is genuinely finished!
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
-- Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
+- Prefer tap_text or tap_sequence on uniquely labeled grids (like Chess squares) and pass expect_label on tap_element when IDs may shift.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
-- For Termux tasks, run clean, minimal, non-destructive shell commands and inspect exit_code/stdout/stderr on the next step.
 - If a user denies a confirmation card, respect the decision and do not retry it unless asked again.
 
-$TOOL_SCHEMA_DOC
-
-DEVICE_STATUS:
-${deviceStatus.ifBlank { "(unavailable)" }}
-
-MEMORY_NOTES:
-${memoryNotes.ifBlank { "(none yet)" }}
-
-APP_LAYOUT_MEMORY:
-${appLayoutMemory.ifBlank { "(none learned for current app yet)" }}
-
-RECENT_SCREEN_CHANGES:
-${recentChanges.ifBlank { "(none since last observation)" }}
-
-CURRENT_SCREEN_CONTEXT:
-${screenContext.ifBlank { "(unavailable)" }}"""
+$TOOL_SCHEMA_DOC"""
     }
+
+    /** Dynamic per-turn context appended to the latest user message so systemInstruction stays cacheable. */
+    fun buildDynamicContextBlock(
+        screenContext: String,
+        deviceStatus: String,
+        memoryNotes: String,
+        appLayoutMemory: String = "",
+        recentChanges: String = ""
+    ): String {
+        val sb = StringBuilder()
+        sb.append("[LIVE_CONTEXT]\n")
+        if (deviceStatus.isNotBlank()) sb.append("DEVICE: ").append(deviceStatus).append('\n')
+        if (memoryNotes.isNotBlank()) sb.append("MEMORY:\n").append(memoryNotes).append('\n')
+        if (appLayoutMemory.isNotBlank()) sb.append("APP_LAYOUT:\n").append(appLayoutMemory).append('\n')
+        if (recentChanges.isNotBlank()) sb.append("RECENT_CHANGES:\n").append(recentChanges).append('\n')
+        sb.append("SCREEN:\n").append(screenContext.ifBlank { "(unavailable)" })
+        return sb.toString()
+    }
+
+    fun buildSystemPrompt(
+        screenContext: String,
+        deviceStatus: String,
+        memoryNotes: String,
+        appLayoutMemory: String = "",
+        recentChanges: String = ""
+    ): String = buildStaticSystemPrompt() + "\n\n" + buildDynamicContextBlock(
+        screenContext, deviceStatus, memoryNotes, appLayoutMemory, recentChanges
+    )
 
     fun extractStructuredJson(rawText: String): AgentApiResponse {
         val trimmed = rawText.trim()

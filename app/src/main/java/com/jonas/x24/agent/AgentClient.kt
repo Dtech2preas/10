@@ -31,7 +31,10 @@ class AgentClient(private val context: Context? = null) {
 
     @Volatile
     private var activeCall: okhttp3.Call? = null
-    private val thinkingUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile
+    private var lastUsageLog: String = ""
+    private val thinkingLevelUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val thinkingBudgetUnsupportedModels = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun cancelInFlight() {
         try {
@@ -66,8 +69,9 @@ class AgentClient(private val context: Context? = null) {
         val toolsStr = result.toolCalls.joinToString(",") { "${it.name}(${it.args})" }
         DiagnosticLog.log(
             "RES",
-            "${elapsed}ms done=${result.done} tools=[$toolsStr] reply=\"${result.reply.take(300)}\"${if (result.rawError != null) " err=${result.rawError.take(200)}" else ""}"
+            "${elapsed}ms done=${result.done}${if (lastUsageLog.isNotEmpty()) " [$lastUsageLog]" else ""} tools=[$toolsStr] reply=\"${result.reply.take(300)}\"${if (result.rawError != null) " err=${result.rawError.take(200)}" else ""}"
         )
+        lastUsageLog = ""
         result
     }
 
@@ -99,7 +103,11 @@ class AgentClient(private val context: Context? = null) {
             .removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
 
-        val systemPrompt = AgentPrompt.buildSystemPrompt(screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges)
+        // Keep systemInstruction 100% STATIC so Gemini implicit caching hits at $0.075/1M (20x cheaper!)
+        val staticSystemPrompt = AgentPrompt.buildStaticSystemPrompt()
+        val dynamicContext = AgentPrompt.buildDynamicContextBlock(
+            screenSummary, deviceSummary, memoryNotes, appLayoutMemory, recentChanges
+        )
 
         val contents = JsonArray()
         for (el in history) {
@@ -116,6 +124,20 @@ class AgentClient(private val context: Context? = null) {
             })
         }
 
+        // Attach dynamic context block ONLY to the latest user turn
+        if (contents.size() > 0 && contents.get(contents.size() - 1).asJsonObject.get("role").asString == "user") {
+            contents.get(contents.size() - 1).asJsonObject.getAsJsonArray("parts").add(
+                JsonObject().apply { addProperty("text", "\n\n$dynamicContext") }
+            )
+        } else {
+            contents.add(JsonObject().apply {
+                addProperty("role", "user")
+                add("parts", JsonArray().apply {
+                    add(JsonObject().apply { addProperty("text", dynamicContext) })
+                })
+            })
+        }
+
         // Attach screenshot inline to the latest user turn when present
         if (!screenshotBase64.isNullOrBlank()) {
             val cleanB64 = screenshotBase64.replace(Regex("^data:image/\\w+;base64,"), "")
@@ -125,23 +147,14 @@ class AgentClient(private val context: Context? = null) {
                     addProperty("data", cleanB64)
                 })
             }
-            if (contents.size() > 0 && contents.get(contents.size() - 1).asJsonObject.get("role").asString == "user") {
-                contents.get(contents.size() - 1).asJsonObject.getAsJsonArray("parts").add(imagePart)
-            } else {
-                contents.add(JsonObject().apply {
-                    addProperty("role", "user")
-                    add("parts", JsonArray().apply {
-                        add(JsonObject().apply { addProperty("text", "Analyze this screenshot.") })
-                        add(imagePart)
-                    })
-                })
-            }
+            contents.get(contents.size() - 1).asJsonObject.getAsJsonArray("parts").add(imagePart)
         }
 
+        val desiredLevel = config.thinkingLevel.trim().lowercase().ifEmpty { "minimal" }
         val payload = JsonObject().apply {
             add("systemInstruction", JsonObject().apply {
                 add("parts", JsonArray().apply {
-                    add(JsonObject().apply { addProperty("text", systemPrompt) })
+                    add(JsonObject().apply { addProperty("text", staticSystemPrompt) })
                 })
             })
             add("contents", contents)
@@ -149,9 +162,14 @@ class AgentClient(private val context: Context? = null) {
                 if (!isRetry) addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
                 addProperty("maxOutputTokens", 8192)
-                // Low-latency Real-Time Mode: disable thinking delay on supported Gemini models
-                if (config.realtimeMode && !skipThinkingConfig && model !in thinkingUnsupportedModels) {
-                    add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+                if (!skipThinkingConfig) {
+                    if (model !in thinkingLevelUnsupportedModels) {
+                        // Gemini 3+/4 API: lowest level is "minimal"
+                        add("thinkingConfig", JsonObject().apply { addProperty("thinkingLevel", desiredLevel) })
+                    } else if (model !in thinkingBudgetUnsupportedModels && desiredLevel == "minimal") {
+                        // Legacy Gemini 2.5 fallback
+                        add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+                    }
                 }
             })
         }
@@ -173,13 +191,18 @@ class AgentClient(private val context: Context? = null) {
                         if (resp.code == 429 && context != null) {
                             GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
                         }
-                        // If this model rejects thinkingBudget=0, remember it and retry cleanly once
-                        if (config.realtimeMode && !skipThinkingConfig && resp.code == 400 &&
-                            (errMsg.contains("thinking", true) || body.contains("thinkingBudget", true))
+                        if (!skipThinkingConfig && resp.code == 400 &&
+                            (errMsg.contains("thinking", true) || body.contains("thinkingLevel", true) || body.contains("thinkingBudget", true))
                         ) {
-                            thinkingUnsupportedModels.add(model)
-                            DiagnosticLog.log("REQ", "Model $model rejected thinkingBudget=0; retrying without thinkingConfig")
-                            return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = true)
+                            if (model !in thinkingLevelUnsupportedModels) {
+                                thinkingLevelUnsupportedModels.add(model)
+                                DiagnosticLog.log("REQ", "Model $model rejected thinkingLevel=$desiredLevel; retrying with legacy thinkingBudget=0")
+                                return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = false)
+                            } else {
+                                thinkingBudgetUnsupportedModels.add(model)
+                                DiagnosticLog.log("REQ", "Model $model rejected thinkingConfig; retrying without it")
+                                return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = true)
+                            }
                         }
                         return AgentApiResponse(
                             reply = "Gemini API HTTP ${resp.code}: $errMsg",
@@ -218,7 +241,10 @@ class AgentClient(private val context: Context? = null) {
                 val u = root.getAsJsonObject("usageMetadata")
                 val inTok = u.get("promptTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
                 val outTok = u.get("candidatesTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                TokenTracker.record(context, model, inTok, outTok)
+                val cachedTok = u.get("cachedContentTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                val thoughtTok = u.get("thoughtsTokenCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                val cost = TokenTracker.record(context, model, inTok, outTok, cachedTok, thoughtTok)
+                lastUsageLog = String.format(java.util.Locale.US, "in=%d cache=%d out=%d think=%d $%.5f", inTok, cachedTok, outTok, thoughtTok, cost)
             }
             if (root.has("error")) {
                 val msg = extractApiError(rawBody) ?: "Unknown Gemini error"

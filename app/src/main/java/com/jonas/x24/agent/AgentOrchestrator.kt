@@ -73,7 +73,7 @@ class AgentOrchestrator(
             addProperty("role", "user")
             addProperty("content", userText)
         })
-        trimHistory(16)
+        trimHistory(8)
 
         var pendingScreenshot: String? = preloadedScreenshotBase64
         if (pendingScreenshot == null && attachScreenshot) {
@@ -181,7 +181,7 @@ class AgentOrchestrator(
                         addProperty("role", "user")
                         addProperty("content", "SYSTEM: You said you were acting or waiting (\"${response.reply.take(120)}\"), but returned empty tool_calls. Emit the actual tool_calls NOW with done=false, or reply honestly if you are completely finished.")
                     })
-                    trimHistory(16)
+                    trimHistory(8)
                     continue
                 }
 
@@ -196,7 +196,8 @@ class AgentOrchestrator(
                     })
                 }
 
-                if (response.toolCalls.isEmpty() || response.done) {
+                // Always execute returned tool_calls BEFORE checking done=true (fixes skipped complete_goal / cleanup tools!)
+                if (response.toolCalls.isEmpty()) {
                     break
                 }
                 ghostNudgeUsed = false
@@ -250,12 +251,17 @@ class AgentOrchestrator(
                     resultSummary.append("[${call.name} ${if (res.ok) "OK" else "ERROR"}]: ${res.output.take(outLimit)}\n")
                 }
 
+                if (response.done) {
+                    break
+                }
                 if (resultSummary.isNotBlank()) {
+                    // Compact older TOOL_RESULTS before adding the fresh one (saves ~70% input tokens!)
+                    compactOldToolResults()
                     conversationHistory.add(JsonObject().apply {
                         addProperty("role", "user")
-                        addProperty("content", "TOOL_RESULTS:\n${resultSummary.toString().trim()}\n\nContinue if more steps are needed, or reply concisely to the user with no tool_calls when done.")
+                        addProperty("content", "TOOL_RESULTS:\n${resultSummary.toString().trim()}\n\nContinue if more steps are needed, or reply concisely with no tool_calls when done.")
                     })
-                    trimHistory(16)
+                    trimHistory(8)
                 }
                 step++
             }
@@ -273,6 +279,17 @@ class AgentOrchestrator(
                 activeJob = null
                 AgentForegroundService.stop(context)
                 listener.onStatus("Ready", false)
+            }
+        }
+    }
+
+    private fun compactOldToolResults() {
+        for (i in 0 until conversationHistory.size()) {
+            val el = conversationHistory.get(i).takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val role = el.get("role")?.asString ?: continue
+            val txt = el.get("content")?.asString.orEmpty()
+            if (role == "user" && txt.startsWith("TOOL_RESULTS:") && txt.length > 260) {
+                el.addProperty("content", "TOOL_RESULTS: [previous step screen/tool output omitted to save tokens]")
             }
         }
     }

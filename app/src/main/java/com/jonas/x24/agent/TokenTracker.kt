@@ -7,7 +7,8 @@ import java.util.Locale
 
 /**
  * Tracks daily and monthly token usage & estimated USD cost from Gemini's
- * usageMetadata so the user can monitor their monthly credit budget live.
+ * usageMetadata (including cachedContentTokenCount and thoughtsTokenCount)
+ * so the meter matches Google AI Studio billing closely.
  */
 object TokenTracker {
 
@@ -25,20 +26,28 @@ object TokenTracker {
     private fun dayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private fun monthKey(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
 
-    /** Conservative public API estimates (USD per 1M tokens). */
-    private fun ratesPerMillion(model: String): Pair<Double, Double> {
+    /** Real API pricing estimates (USD per 1M tokens): Triple(input, output, cachedInput). */
+    private fun ratesPerMillion(model: String): Triple<Double, Double, Double> {
         val m = model.lowercase()
         return when {
-            m.contains("lite") -> 0.10 to 0.40
-            m.contains("pro") -> 1.25 to 10.00
-            m.contains("flash") -> 0.30 to 2.50
-            else -> 0.30 to 2.50
+            m.contains("helium") -> Triple(1.50, 7.50, 0.075)
+            m.contains("lite") -> Triple(0.10, 0.40, 0.01)
+            m.contains("pro") -> Triple(1.25, 10.00, 0.31)
+            m.contains("flash") -> Triple(0.30, 2.50, 0.075)
+            else -> Triple(0.30, 2.50, 0.075)
         }
     }
 
     @Synchronized
-    fun record(context: Context, model: String, inputTokens: Int, outputTokens: Int) {
-        if (inputTokens <= 0 && outputTokens <= 0) return
+    fun record(
+        context: Context,
+        model: String,
+        promptTokens: Int,
+        candidateTokens: Int,
+        cachedTokens: Int = 0,
+        thoughtTokens: Int = 0
+    ): Double {
+        if (promptTokens <= 0 && candidateTokens <= 0 && thoughtTokens <= 0) return 0.0
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = dayKey()
         val month = monthKey()
@@ -55,20 +64,26 @@ object TokenTracker {
         val monthCost = if (savedMonth == month) prefs.getString(KEY_MONTH_COST, "0")?.toDoubleOrNull() ?: 0.0 else 0.0
         val reqs = if (savedMonth == month) prefs.getInt(KEY_REQUESTS, 0) else 0
 
-        val (inRate, outRate) = ratesPerMillion(model)
-        val addCost = (inputTokens / 1_000_000.0) * inRate + (outputTokens / 1_000_000.0) * outRate
+        val (inRate, outRate, cacheRate) = ratesPerMillion(model)
+        val uncachedIn = (promptTokens - cachedTokens).coerceAtLeast(0)
+        val billableOut = candidateTokens + thoughtTokens
+        val addCost =
+            (uncachedIn / 1_000_000.0) * inRate +
+            (cachedTokens / 1_000_000.0) * cacheRate +
+            (billableOut / 1_000_000.0) * outRate
 
         prefs.edit()
             .putString(KEY_DAY, today)
             .putString(KEY_MONTH, month)
-            .putLong(KEY_DAY_IN, dayIn + inputTokens)
-            .putLong(KEY_DAY_OUT, dayOut + outputTokens)
+            .putLong(KEY_DAY_IN, dayIn + promptTokens)
+            .putLong(KEY_DAY_OUT, dayOut + billableOut)
             .putString(KEY_DAY_COST, (dayCost + addCost).toString())
-            .putLong(KEY_MONTH_IN, monthIn + inputTokens)
-            .putLong(KEY_MONTH_OUT, monthOut + outputTokens)
+            .putLong(KEY_MONTH_IN, monthIn + promptTokens)
+            .putLong(KEY_MONTH_OUT, monthOut + billableOut)
             .putString(KEY_MONTH_COST, (monthCost + addCost).toString())
             .putInt(KEY_REQUESTS, reqs + 1)
             .apply()
+        return addCost
     }
 
     @Synchronized
