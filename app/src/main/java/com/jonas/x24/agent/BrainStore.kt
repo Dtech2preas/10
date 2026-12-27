@@ -109,20 +109,21 @@ class BrainStore private constructor(context: Context) :
 
     private fun seedDefaultPlaybooks(db: SQLiteDatabase) {
         val now = System.currentTimeMillis()
+        val prefs = appCtx.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        val prevVer = prefs.getInt(KEY_PLAYBOOK_VER, 1)
+        val termuxRules = "CRITICAL: Termux renders a custom canvas (terminal_view), NOT an Android EditText! " +
+            "NEVER call input_text, press_enter, or tap_element on terminal_view, and NEVER tell the user to tap the terminal. " +
+            "To RUN a command: call run_termux {\"command\":\"...\",\"background\":true} (returns stdout/stderr/exit_code, 90s timeout — preferred!) or background:false to show visibly inside Termux. " +
+            "To PASTE/TYPE text onto the prompt WITHOUT pressing Enter: call termux_type {\"text\":\"...\",\"execute\":false}. " +
+            "THINK BACKWARDS (AUTO-INSTALL): When a command fails with exit_code 127 / 'command not found' / missing tool and CONFIRM_MODE=AUTO, DO NOT stop and ask — automatically install it (e.g. pkg install -y speedtest-cli && speedtest-cli) and finish the user's goal! " +
+            "LONG TASKS: For installs, builds, or speedtests in Termux, feel free to turn on set_realtime_mode(true) and start_goal so you stay active until the output is complete — NEVER stop early saying 'I'll let it finish'!"
         val defaults = listOf(
-            Triple(
-                "com.termux",
-                "Termux",
-                "CRITICAL: Termux renders a custom canvas (terminal_view), NOT an Android EditText! " +
-                    "NEVER call input_text, press_enter, or tap_element on terminal_view, and NEVER tell the user to tap the terminal. " +
-                    "To RUN a command: call run_termux {\"command\":\"...\",\"background\":true} (or background:false to show visibly inside Termux). " +
-                    "To PASTE/TYPE text onto the prompt WITHOUT pressing Enter: call termux_type {\"text\":\"...\",\"execute\":false}."
-            ),
+            Triple("com.termux", "Termux", termuxRules),
             Triple(
                 "com.dtech.ourmusic",
                 "D-TECH Music",
                 "Already controlled 100% headlessly via music_play, music_queue, music_control, music_sleep_timer, music_seek, music_playlist, music_radio, music_custom_mix, music_lyrics, music_download, music_shared_queue. " +
-                    "NEVER call open_app(\"com.dtech.ourmusic\") just to confirm playback!"
+                    "NEVER call open_app(\"com.dtech.ourmusic\") before, with, or after music_* tools!"
             ),
             Triple(
                 "com.chess",
@@ -145,7 +146,15 @@ class BrainStore private constructor(context: Context) :
                 put("rules", rules)
                 put("updated_at", now)
             }
-            db.insertWithOnConflict("app_playbooks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            val strategy = if (prevVer < CURRENT_PLAYBOOK_VER && (pkg == "com.termux" || pkg == "com.dtech.ourmusic")) {
+                SQLiteDatabase.CONFLICT_REPLACE
+            } else {
+                SQLiteDatabase.CONFLICT_IGNORE
+            }
+            db.insertWithOnConflict("app_playbooks", null, cv, strategy)
+        }
+        if (prevVer < CURRENT_PLAYBOOK_VER) {
+            prefs.edit().putInt(KEY_PLAYBOOK_VER, CURRENT_PLAYBOOK_VER).apply()
         }
     }
 
@@ -551,6 +560,8 @@ class BrainStore private constructor(context: Context) :
         private const val DB_VERSION = 1
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
+        private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
+        private const val CURRENT_PLAYBOOK_VER = 2
 
         private val STOP_WORDS = setOf(
             "the", "and", "for", "with", "that", "this", "from", "have", "what", "when",

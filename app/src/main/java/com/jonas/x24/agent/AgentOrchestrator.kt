@@ -93,8 +93,8 @@ class AgentOrchestrator(
         var ghostNudgeCount = 0
         val ghostActionRegex = Regex(
             "(let(?:'s|\\s+me)\\s+(?:read|check|wait|watch|play|tap|open|grab|take|start|verify)|" +
-                "i(?:'ll|\\s+will|\\s+am|'m)\\s+(?:also\\s+|just\\s+|now\\s+)?(?:read|check|wait|watch|play|tap|open|grab|take|start|re-?enter|reopen|resum|verif|mov|run|send|pull)|" +
-                "\\b(?:waiting\\s+for|watching\\s+for|capturing|opening\\s+\\w+|re-?reading|starting\\s+the|checking\\s+the|resuming\\s+the|going\\s+to\\s+re-?enter|going\\s+to\\s+open|going\\s+to\\s+check|going\\s+to\\s+play|is\\s+on\\s+the\\s+board)\\b|" +
+                "i(?:'ll|\\s+will|\\s+am|'m)\\s+(?:also\\s+|just\\s+|now\\s+)?(?:read|check|wait|watch|play|tap|open|grab|take|start|re-?enter|reopen|resum|verif|mov|run|send|pull|let\\s+it\\s+finish|report\\s+back|install)|" +
+                "\\b(?:waiting\\s+for|watching\\s+for|capturing|opening\\s+\\w+|re-?reading|starting\\s+the|checking\\s+the|resuming\\s+the|installing\\s+now|updating\\s+the|going\\s+to\\s+re-?enter|going\\s+to\\s+open|going\\s+to\\s+check|going\\s+to\\s+play|is\\s+on\\s+the\\s+board)\\b|" +
                 "\\bplaying\\s+[a-hKQRNBO1-8])",
             RegexOption.IGNORE_CASE
         )
@@ -146,10 +146,15 @@ class AgentOrchestrator(
                 } else ""
 
                 val goalPrompt = GoalManager.formatForPrompt(context)
+                val confirmModeLine = if (!stepConfig.confirmSensitive) {
+                    "CONFIRM_MODE=AUTO (important confirmations are OFF — execute ALL actions, installs, and missing-package fixes automatically to completion without asking permission!)"
+                } else {
+                    "CONFIRM_MODE=ASK (confirm sensitive actions before running)."
+                }
                 val brain = BrainStore.get(context)
                 brain.migrateLegacyNotesIfNeeded(memory)
                 val brainContext = brain.buildContextForTurn(activePkg, userText)
-                val mergedNotes = listOf(brainContext, goalPrompt)
+                val mergedNotes = listOf(confirmModeLine, brainContext, goalPrompt)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
 
@@ -215,8 +220,18 @@ class AgentOrchestrator(
                 ghostNudgeCount = 0
 
                 val resultSummary = StringBuilder()
+                val batchHasHeadlessMusic = response.toolCalls.any { it.name.startsWith("music_") }
                 for (call in response.toolCalls) {
                     currentCoroutineContext().ensureActive()
+                    // Skip redundant open_app("com.dtech.ourmusic") when a headless music_* tool is in the same batch!
+                    if (batchHasHeadlessMusic && call.name == "open_app") {
+                        val n = call.getString("name").lowercase()
+                        if (n.contains("ourmusic") || n == "music" || n.contains("d-tech music")) {
+                            DiagnosticLog.log("MUSIC", "Skipped redundant open_app('$n') alongside headless music_* call")
+                            resultSummary.append("[open_app SKIPPED]: Music is already controlled headlessly — no need to open the app.\n")
+                            continue
+                        }
+                    }
                     val argsText = call.args.toString().take(160)
                     val cardId = UUID.randomUUID().toString()
 

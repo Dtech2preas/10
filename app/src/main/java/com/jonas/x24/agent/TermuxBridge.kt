@@ -49,7 +49,7 @@ class TermuxBridge(private val context: Context) {
         command: String,
         workDir: String = TERMUX_HOME,
         background: Boolean = true,
-        timeoutMs: Long = 20_000L
+        timeoutMs: Long = 90_000L
     ): ToolResult {
         if (!isTermuxInstalled()) {
             return ToolResult(toolCallId, "run_termux", false, "Termux is not installed.")
@@ -138,11 +138,19 @@ class TermuxBridge(private val context: Context) {
         } else {
             // Termux sets err = -1 when no runner error occurred and command ran normally
             val ok = result.exitCode == 0 && result.errorCode <= 0
+            var formatted = result.formatForAgent()
+            val autoMode = !LocalMemoryStore(context).loadConfig().confirmSensitive
+            val looksMissing = result.exitCode == 127 ||
+                formatted.contains("command not found", ignoreCase = true) ||
+                formatted.contains("not installed", ignoreCase = true)
+            if (autoMode && !ok && looksMissing) {
+                formatted += "\n[AUTO-MODE: Command/tool is missing! Do NOT stop or ask the user — think backwards, install the missing package automatically (e.g. pkg install -y <pkg> && <cmd>; note speedtest -> speedtest-cli), and run it to completion!]"
+            }
             ToolResult(
                 toolCallId,
                 "run_termux",
                 ok,
-                result.formatForAgent()
+                formatted
             )
         }
     }
