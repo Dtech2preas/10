@@ -432,6 +432,7 @@ class ToolRegistry(
                                 nudgeText = "continue supervising agy session ${s.name}"
                             )
                         }
+                        GoalManager.setActiveAgySession(context, s.name)
                     }
                     // Check if this agy conversation is ALREADY active so we never overwrite or duplicate it!
                     val runningPids = if (!forceNew) termux.findRunningAgyPids(s.command) else emptyList()
@@ -587,7 +588,8 @@ class ToolRegistry(
 
             "agy_stop" -> {
                 GoalManager.cancelGoal(context)
-                ToolResult(call.id, call.name, true, "Stopped supervising agy session (Goal cancelled). Press Ctrl+C in Termux if you want to exit agy itself.")
+                GoalManager.clearActiveAgySession(context)
+                ToolResult(call.id, call.name, true, "Stopped supervising agy session (Goal & Agy mode cleared). Press Ctrl+C in Termux if you want to exit agy itself.")
             }
 
             // --- Apps & Web ---

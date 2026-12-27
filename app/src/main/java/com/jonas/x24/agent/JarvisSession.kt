@@ -235,6 +235,15 @@ object JarvisSession : AgentListener {
                     postLocalAssistantMessage(msg, speakIfEnabled = true)
                     return
                 }
+                val exitAgyClean = lowerAgy.replace(Regex("[.!?,'\"]+"), "").trim()
+                if (exitAgyClean in setOf("exit agy", "exit agy mode", "stop agy", "stop agy mode", "leave session", "done with termux", "exit termux mode", "stop termux session")) {
+                    GoalManager.cancelGoal(ctx)
+                    GoalManager.clearActiveAgySession(ctx)
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    postLocalAssistantMessage("Exited Agy session mode.", speakIfEnabled = true)
+                    return
+                }
                 val shortAgyMap = mapOf(
                     "j" to "jarvis",
                     "jay" to "jarvis",
@@ -244,13 +253,23 @@ object JarvisSession : AgentListener {
                     "q a" to "quiz n api",
                     "qna" to "quiz n api",
                     "q n a" to "quiz n api",
-                    "quiz" to "quiz n api"
+                    "q and a" to "quiz n api",
+                    "quiz" to "quiz n api",
+                    "quiz la" to "quiz n api",
+                    "quiz api" to "quiz n api",
+                    "quiz n api" to "quiz n api",
+                    "quiz and api" to "quiz n api"
                 )
-                val normShortAgy = lowerAgy.replace(Regex("[.!?,'\"]+"), "").replace(Regex("\\s+"), " ").trim()
-                val shortAgyMatch = Regex("^run\\s+(j|jay|t|tee|qa|q a|qna|q n a|quiz)$").find(normShortAgy)
+                val normShortAgy = lowerAgy
+                    .replace("&", " and ")
+                    .replace(Regex("[.!?,'\"-]+"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                val shortAgyMatch = Regex("^(?:run|open|start|launch)\\s+(j|jay|t|tee|qa|q a|qna|q n a|q and a|quiz la|quiz api|quiz n api|quiz and api)$").find(normShortAgy)
+                val runQuizMatch = Regex("^run\\s+quiz$").find(normShortAgy)
                 val agyLaunchRegex = Regex("^(?:run|open|start|launch)\\s+(?:the\\s+)?(?:termux|teenux|termex|agy)\\s+(?:session\\s+)?(.+)$")
                 val agyMatch = agyLaunchRegex.find(lowerAgy)
-                val resolvedTarget = shortAgyMatch?.groupValues?.get(1)?.let { shortAgyMap[it] }
+                val resolvedTarget = (shortAgyMatch ?: runQuizMatch)?.groupValues?.get(1)?.let { shortAgyMap[it] }
                     ?: agyMatch?.groupValues?.get(1)?.trim()
                 if (resolvedTarget != null) {
                     val s = BrainStore.get(ctx).findAgySession(resolvedTarget)
@@ -260,7 +279,7 @@ object JarvisSession : AgentListener {
                         items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
                         uiListeners.forEach { it.onAddItem(items.last()) }
                         scope.launch {
-                            // Auto long session: Real-Time ON, MaxSteps >= 250, continuous Goal active!
+                            // Auto long session: Real-Time ON, MaxSteps >= 250, continuous Goal + dedicated Agy Mode ON!
                             val cfg = memory.loadConfig()
                             memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
                             com.jonas.x24.services.x24AccessibilityService.setRealtimeMode(true)
@@ -270,6 +289,7 @@ object JarvisSession : AgentListener {
                                 idleTimeoutSecs = 90,
                                 nudgeText = "continue supervising agy session ${s.name}"
                             )
+                            GoalManager.setActiveAgySession(ctx, s.name)
 
                             val tBridge = TermuxBridge(ctx)
                             val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }

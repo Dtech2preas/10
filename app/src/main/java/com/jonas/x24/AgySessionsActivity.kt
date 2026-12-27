@@ -166,6 +166,7 @@ class AgySessionsActivity : AppCompatActivity() {
         if (!GoalManager.load(this).active) {
             GoalManager.startGoal(this, "Supervise agy session '${s.name}'", idleTimeoutSecs = 90, nudgeText = "continue supervising agy session ${s.name}")
         }
+        GoalManager.setActiveAgySession(this, s.name)
         val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
         val safeLabel = s.name.replace("'", "")
         val cmd = "echo '=== AGY SESSION: $safeLabel ==='; cd '$workDir' 2>/dev/null || true; ${s.command}"

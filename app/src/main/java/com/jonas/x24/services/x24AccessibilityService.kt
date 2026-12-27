@@ -1048,18 +1048,19 @@ class x24AccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val spots = listOf(
             0.82f to 0.22f,
+            0.50f to 0.22f,
             0.50f to 0.16f,
             0.50f to 0.30f
         )
         for ((fx, fy) in spots) {
             longClick(dm.widthPixels * fx, dm.heightPixels * fy)
-            try { Thread.sleep(520L) } catch (_: InterruptedException) {}
+            try { Thread.sleep(620L) } catch (_: InterruptedException) {}
             if (clickNodeByTextAnyWindow("Paste") || clickNodeByTextAnyWindow("PASTE")) {
                 DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste via spot ($fx,$fy)")
                 return true
             }
-            try { Thread.sleep(220L) } catch (_: InterruptedException) {}
-            if (clickNodeByTextAnyWindow("Paste")) {
+            try { Thread.sleep(320L) } catch (_: InterruptedException) {}
+            if (clickNodeByTextAnyWindow("Paste") || clickNodeByTextAnyWindow("PASTE")) {
                 DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste retry via spot ($fx,$fy)")
                 return true
             }

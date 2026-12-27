@@ -1,14 +1,14 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.6-jarvis",
+  "version": "3.8.7-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Seed 'quiz n api' agy session, add instant short triggers (RUN J, RUN T, RUN QA) skipping JSON/git memo on launch, non-overwriting new Termux session tabs + active PID checks, and auto-wake keyboard before pressTermuxEnter().",
+  "current_goal": "Dedicated Active Agy Session Mode with dynamic internal helper prompt & hard enforcement (stops Jarvis chatting to user instead of calling agy_send/agy_read_output), fix STT variants for RUN QA/Q&A/Q and A/open qna, and improve Termux Paste timing.",
   "next_steps": [
-    "Wait for GitHub Actions signed APK build for v3.8.6 (code 32).",
-    "Download & verify ~/storage/downloads/Jarvis-v3.8.6-signed.apk."
+    "Wait for GitHub Actions signed APK build for v3.8.7 (code 33).",
+    "Download & verify ~/storage/downloads/Jarvis-v3.8.7-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.8.6-signed.apk",
-  "updated_at": "2026-12-27T13:11:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.8.7-signed.apk",
+  "updated_at": "2026-12-27T13:33:00Z"
 }

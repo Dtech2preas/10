@@ -33,6 +33,7 @@ object GoalManager {
     private const val KEY_LAST_NUDGE = "last_nudge"
     private const val KEY_NUDGE_COUNT = "nudge_count"
     private const val KEY_BACKOFF_UNTIL = "backoff_until"
+    private const val KEY_AGY_SESSION = "active_agy_session"
 
     private const val MAX_CONSECUTIVE_NUDGES = 100
 
@@ -129,7 +130,54 @@ object GoalManager {
         prefs(context).edit()
             .putBoolean(KEY_ACTIVE, false)
             .putLong(KEY_BACKOFF_UNTIL, 0L)
+            .putString(KEY_AGY_SESSION, "")
             .apply()
+    }
+
+    // --- Dedicated Active Termux / Agy Session Mode ---
+
+    fun setActiveAgySession(context: Context, sessionName: String) {
+        val clean = sessionName.trim()
+        prefs(context).edit().putString(KEY_AGY_SESSION, clean).apply()
+        if (clean.isNotEmpty()) {
+            DiagnosticLog.log("AGY", "AGY SESSION MODE -> ON ('$clean')")
+        }
+    }
+
+    fun getActiveAgySession(context: Context): String =
+        prefs(context).getString(KEY_AGY_SESSION, "").orEmpty().trim()
+
+    fun clearActiveAgySession(context: Context) {
+        val prev = getActiveAgySession(context)
+        prefs(context).edit().putString(KEY_AGY_SESSION, "").apply()
+        if (prev.isNotEmpty()) {
+            DiagnosticLog.log("AGY", "AGY SESSION MODE -> OFF (was '$prev')")
+        }
+    }
+
+    /**
+     * Small dedicated internal helper prompt injected dynamically ONLY while an agy session
+     * is active or Termux is open — keeps the static system prompt cache untouched!
+     */
+    fun formatAgyModePrompt(context: Context, activePkg: String): String {
+        val activeName = getActiveAgySession(context)
+        if (activeName.isEmpty()) return ""
+        val onTermux = activePkg == TermuxBridge.TERMUX_PACKAGE
+        val locNote = if (onTermux) "Termux is OPEN on screen right now." else "You can return to Termux via open_termux/agy_send."
+        return """
+            === ACTIVE AGY SESSION MODE: '$activeName' ===
+            $locNote
+            WHO IS WHO:
+            - Inside Termux, 'agy' is ANOTHER AI coding agent — NOT you (Jarvis) and NOT the user.
+            - You are the voice/hands supervisor bridging the user and '$activeName'.
+            RULES (STRICT):
+            1. When the user says "tell it...", "ask it...", "chat with it", "have a conversation", "follow up", "keep talking", "yeah ask it", or gives any project instruction -> NEVER answer in plain text (tools=[])! CALL agy_send {"name":"$activeName","message":"..."} immediately!
+            2. Right after agy_send succeeds -> DO NOT stop (done=true)! Immediately call agy_read_output {"name":"$activeName","wait_seconds":90} to watch agy's reply!
+            3. For multi-turn chats ("multiple interactions", "keep chatting", "until I stop"): read agy's reply via agy_read_output, send a smart follow-up via agy_send, and loop again until the user says stop/exit or calls complete_goal.
+            4. NEVER use run_termux/input_text/tap_text to send chat messages to agy (never run printf via run_termux!). If agy_send fails once on Paste, simply retry agy_send.
+            5. Set include_status_rule=false for casual chat/questions; true for coding, builds, or commits.
+            6. Keep spoken replies to the user ultra-brief ("Sent.", "Waiting.", or a 1-sentence summary of agy's reply). Never pretend to BE agy or answer a question meant for agy!
+        """.trimIndent()
     }
 
     fun shouldNudge(context: Context, isRunning: Boolean): Boolean {

@@ -91,6 +91,8 @@ class AgentOrchestrator(
         var hitLimit = false
         var lastSnapshot: ScreenSnapshot? = null
         var ghostNudgeCount = 0
+        var agyNudgeCount = 0
+        var lastToolWasAgySend = false
         val ghostActionRegex = Regex(
             "(let(?:'s|\\s+me)\\s+(?:read|check|wait|watch|play|tap|open|grab|take|start|verify)|" +
                 "i(?:'ll|\\s+will|\\s+am|'m)\\s+(?:also\\s+|just\\s+|now\\s+)?(?:read|check|wait|watch|play|tap|open|grab|take|start|re-?enter|reopen|resum|verif|mov|run|send|pull|let\\s+it\\s+finish|report\\s+back|install)|" +
@@ -146,6 +148,7 @@ class AgentOrchestrator(
                 } else ""
 
                 val goalPrompt = GoalManager.formatForPrompt(context)
+                val agyModePrompt = GoalManager.formatAgyModePrompt(context, activePkg)
                 val confirmModeLine = if (!stepConfig.confirmSensitive) {
                     "CONFIRM_MODE=AUTO (important confirmations are OFF — execute ALL actions, installs, and missing-package fixes automatically to completion without asking permission!)"
                 } else {
@@ -154,7 +157,7 @@ class AgentOrchestrator(
                 val brain = BrainStore.get(context)
                 brain.migrateLegacyNotesIfNeeded(memory)
                 val brainContext = brain.buildContextForTurn(activePkg, userText)
-                val mergedNotes = listOf(confirmModeLine, brainContext, goalPrompt)
+                val mergedNotes = listOf(confirmModeLine, agyModePrompt, brainContext, goalPrompt)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
 
@@ -169,6 +172,43 @@ class AgentOrchestrator(
                     recentChanges = recentChanges
                 )
                 pendingScreenshot = null
+
+                // Dedicated Active Agy Session Mode enforcement:
+                // Prevent Jarvis from chatting directly with the user instead of calling agy_send / agy_read_output!
+                val activeAgyName = GoalManager.getActiveAgySession(context)
+                val userLowTrim = userText.trim().lowercase()
+                val looksNonAgy = userLowTrim in setOf("stop", "cancel", "nevermind", "never mind", "pause", "exit", "quit", "done", "bye", "ok", "okay") ||
+                    userLowTrim.contains("stop agy") || userLowTrim.contains("exit agy") || userLowTrim.contains("leave session") ||
+                    userLowTrim.startsWith("play ") || userLowTrim == "play" || userLowTrim.contains("volume") || userLowTrim.contains("brightness") ||
+                    userLowTrim.contains("flashlight") || userLowTrim.contains("torch") || userLowTrim.contains("battery") || userLowTrim.contains("timer")
+                val needsAgyEnforce = agyNudgeCount < 1 &&
+                    step < maxSteps &&
+                    activeAgyName.isNotEmpty() &&
+                    activePkg == TermuxBridge.TERMUX_PACKAGE &&
+                    response.toolCalls.isEmpty() &&
+                    response.rawError == null &&
+                    !looksNonAgy &&
+                    (lastToolWasAgySend || !response.reply.contains("exited agy", ignoreCase = true))
+
+                if (needsAgyEnforce) {
+                    agyNudgeCount++
+                    val reason = if (lastToolWasAgySend) {
+                        "SYSTEM [AGY SESSION MODE '$activeAgyName']: You just ran agy_send, so DO NOT stop! Call agy_read_output {\"name\":\"$activeAgyName\",\"wait_seconds\":90} RIGHT NOW with done=false to watch agy's reply."
+                    } else {
+                        "SYSTEM [AGY SESSION MODE '$activeAgyName']: You just spoke to the user in plain text (tools=[]) instead of acting inside Termux! Remember: 'agy' is ANOTHER AI running in Termux. If the user asked you to tell/ask/chat/follow up/keep going or supervise, call agy_send {\"name\":\"$activeAgyName\",\"message\":\"...\"} or agy_read_output {\"name\":\"$activeAgyName\",\"wait_seconds\":90} RIGHT NOW (done=false)!"
+                    }
+                    DiagnosticLog.log("AGY", "Enforcing Agy Session Mode '$activeAgyName' (lastSend=$lastToolWasAgySend, reply=\"${response.reply.take(80)}\")")
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "assistant")
+                        addProperty("content", response.reply)
+                    })
+                    conversationHistory.add(JsonObject().apply {
+                        addProperty("role", "user")
+                        addProperty("content", reason)
+                    })
+                    trimHistory(8)
+                    continue
+                }
 
                 // Hard enforcement: NEVER let Jarvis say it's acting/waiting/moving without emitting tool_calls,
                 // and NEVER let it sit idle under an active continuous Goal!
@@ -218,6 +258,7 @@ class AgentOrchestrator(
                     break
                 }
                 ghostNudgeCount = 0
+                lastToolWasAgySend = false
 
                 val resultSummary = StringBuilder()
                 val batchHasHeadlessMusic = response.toolCalls.any { it.name.startsWith("music_") }
@@ -271,6 +312,8 @@ class AgentOrchestrator(
 
                     val toolStart = System.currentTimeMillis()
                     val res = tools.execute(call)
+                    if (call.name == "agy_send" && res.ok) lastToolWasAgySend = true
+                    if (call.name == "agy_read_output" || call.name == "agy_stop") lastToolWasAgySend = false
                     GoalManager.markProgress(context)
                     val toolMs = System.currentTimeMillis() - toolStart
                     DiagnosticLog.log(
