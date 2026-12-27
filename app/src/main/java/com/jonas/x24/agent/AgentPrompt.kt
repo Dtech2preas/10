@@ -120,7 +120,8 @@ PROTOCOL:
 - D-TECH MUSIC (HEADLESS FIRST): Whenever the user asks to play/queue/skip/check music, ALWAYS use music_play / music_queue / music_control / music_now_playing FIRST — it runs 100% invisibly in the background without leaving the current app! Only open com.dtech.ourmusic visually if the headless bridge returns an error.
 - CONTINUOUS GOALS: When the user says "goal: ..." or wants a task kept running until completely finished, call start_goal {"title": "...", "idle_seconds": 30}. While a goal is active, keep making progress — call complete_goal {"summary": "..."} ONLY when the goal is genuinely finished!
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
-- Prefer tap_text or tap_sequence on uniquely labeled grids (like Chess squares) and pass expect_label on tap_element when IDs may shift.
+- Prefer tap_sequence on Chess/board moves — ALWAYS tap BOTH piece AND destination (e.g. ["White Pawn on e2", "e4, empty"]), NEVER tap just the destination square alone! Verify the move appeared in [Post-tap diff] / move list before claiming it's on the board.
+- Never claim an action is done or say "I'll check/grab/open X next" with done=true or empty tool_calls.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.
 - If a user denies a confirmation card, respect the decision and do not retry it unless asked again.
 

@@ -29,9 +29,9 @@ object QuickCommands {
             .trim()
         if (norm.isEmpty() || norm.length > 42) return null
 
-        // Stop / Cancel when a task is actively running
-        if (isRunning && norm in setOf("stop", "cancel", "abort", "halt", "quiet", "shut up")) {
-            onCancel()
+        // Stop / Cancel — ALWAYS handle locally for $0 (even if a turn just finished)
+        if (norm in setOf("stop", "cancel", "abort", "halt", "quiet", "shut up")) {
+            if (isRunning) onCancel()
             return "Stopped."
         }
 
@@ -41,9 +41,11 @@ object QuickCommands {
                 return GoalManager.formatStatus(context)
             }
             "stop goal", "cancel goal", "clear goal", "end goal" -> {
+                onCancel()
                 return GoalManager.cancelGoal(context)
             }
             "finish goal", "goal done", "goal complete", "complete goal" -> {
+                onCancel()
                 return GoalManager.completeGoal(context)
             }
         }

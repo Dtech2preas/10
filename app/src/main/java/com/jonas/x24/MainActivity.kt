@@ -199,11 +199,13 @@ class MainActivity : AppCompatActivity(), AgentListener {
                         syncChips()
                     }
                     .setNeutralButton("Mark Finished") { _, _ ->
+                        JarvisSession.cancelRun()
                         val msg = com.jonas.x24.agent.GoalManager.completeGoal(this)
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                         syncChips()
                     }
                     .setNegativeButton("Cancel Goal") { _, _ ->
+                        JarvisSession.cancelRun()
                         val msg = com.jonas.x24.agent.GoalManager.cancelGoal(this)
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                         syncChips()

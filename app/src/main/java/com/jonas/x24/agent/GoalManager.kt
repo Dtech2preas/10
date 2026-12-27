@@ -134,7 +134,7 @@ object GoalManager {
 
     fun shouldNudge(context: Context, isRunning: Boolean): Boolean {
         val s = load(context)
-        if (!s.active || isRunning) return false
+        if (!s.active) return false
         if (s.nudgeCount >= MAX_CONSECUTIVE_NUDGES) {
             DiagnosticLog.log("GOAL", "Reached safety cap ($MAX_CONSECUTIVE_NUDGES nudges) — auto-stopping goal.")
             clear(context)
@@ -143,7 +143,14 @@ object GoalManager {
         val now = System.currentTimeMillis()
         if (now < s.backoffUntilMs) return false
         val idleMs = now - maxOf(s.lastProgressMs, s.lastNudgeMs)
-        return idleMs >= s.idleTimeoutSecs * 1000L
+        // If not running, wake after idleTimeoutSecs.
+        // If stuck marked "running" with ZERO progress for 2x idleTimeoutSecs (min 75s), wake anyway!
+        val thresholdMs = if (isRunning) {
+            maxOf(s.idleTimeoutSecs * 2_000L, 75_000L)
+        } else {
+            s.idleTimeoutSecs * 1_000L
+        }
+        return idleMs >= thresholdMs
     }
 
     fun formatForPrompt(context: Context): String {

@@ -90,13 +90,16 @@ class AgentOrchestrator(
         var step = 1
         var hitLimit = false
         var lastSnapshot: ScreenSnapshot? = null
-        var ghostNudgeUsed = false
+        var ghostNudgeCount = 0
         val ghostActionRegex = Regex(
-            "(let(?:'s|\\s+me)\\s+(?:read|check|wait|watch|play|tap|open|grab|take)|\\b(?:waiting\\s+for|watching\\s+for|capturing|opening\\s+\\w+|re-reading)\\b|\\bplaying\\s+[a-hKQRNBO1-8])",
+            "(let(?:'s|\\s+me)\\s+(?:read|check|wait|watch|play|tap|open|grab|take|start|verify)|" +
+                "i(?:'ll|\\s+will|\\s+am|'m)\\s+(?:also\\s+|just\\s+|now\\s+)?(?:read|check|wait|watch|play|tap|open|grab|take|start|re-?enter|reopen|resum|verif|mov|run|send|pull)|" +
+                "\\b(?:waiting\\s+for|watching\\s+for|capturing|opening\\s+\\w+|re-?reading|starting\\s+the|checking\\s+the|resuming\\s+the|going\\s+to\\s+re-?enter|going\\s+to\\s+open|going\\s+to\\s+check|going\\s+to\\s+play|is\\s+on\\s+the\\s+board)\\b|" +
+                "\\bplaying\\s+[a-hKQRNBO1-8])",
             RegexOption.IGNORE_CASE
         )
         val ghostFalsePositiveRegex = Regex(
-            "(is\\s+now\\s+playing|now\\s+playing\\s+on|enjoy\\s+the|queued\\s+in)",
+            "(is\\s+now\\s+playing|now\\s+playing\\s+on|enjoy\\s+the|queued\\s+in|i\\s+can\\s+reopen|if\\s+you\\s+want|tell\\s+me\\s+the)",
             RegexOption.IGNORE_CASE
         )
 
@@ -160,26 +163,33 @@ class AgentOrchestrator(
                 )
                 pendingScreenshot = null
 
-                // Guard against ghost moves ("Playing Nc6 now!" / "Let's read the board" with empty tool_calls)
-                val looksLikeGhostAction = !ghostNudgeUsed &&
+                // Hard enforcement: NEVER let Jarvis say it's acting/waiting/moving without emitting tool_calls,
+                // and NEVER let it sit idle under an active continuous Goal!
+                val activeGoal = GoalManager.load(context).active
+                val asksUser = response.expectReply || response.reply.trimEnd().endsWith("?")
+                val looksLikeGhostAction = ghostNudgeCount < 2 &&
                     step < maxSteps &&
                     response.toolCalls.isEmpty() &&
-                    !response.expectReply &&
-                    !response.reply.trimEnd().endsWith("?") &&
+                    !asksUser &&
                     response.rawError == null &&
                     !ghostFalsePositiveRegex.containsMatchIn(response.reply) &&
-                    ghostActionRegex.containsMatchIn(response.reply)
+                    (ghostActionRegex.containsMatchIn(response.reply) || (!response.done && activeGoal))
 
                 if (looksLikeGhostAction) {
-                    ghostNudgeUsed = true
-                    DiagnosticLog.log("AGENT", "Ghost action detected (empty tool_calls) -> auto-nudging once: \"${response.reply.take(100)}\"")
+                    ghostNudgeCount++
+                    val nudgeReason = if (activeGoal && !ghostActionRegex.containsMatchIn(response.reply)) {
+                        "SYSTEM: Your continuous Goal is STILL ACTIVE, but you returned empty tool_calls. Emit the next actual tool_call NOW with done=false, or call complete_goal ONLY if genuinely finished."
+                    } else {
+                        "SYSTEM: You claimed to act, wait, or move (\"${response.reply.take(120)}\"), but returned empty tool_calls! NEVER say without executing. Emit the actual tool_calls NOW with done=false (e.g. tap_sequence, open_app, read_screen, or wait_for_change), or state honestly if finished/blocked."
+                    }
+                    DiagnosticLog.log("AGENT", "Enforcing execution (empty tool_calls, nudge #$ghostNudgeCount): \"${response.reply.take(100)}\"")
                     conversationHistory.add(JsonObject().apply {
                         addProperty("role", "assistant")
                         addProperty("content", response.reply)
                     })
                     conversationHistory.add(JsonObject().apply {
                         addProperty("role", "user")
-                        addProperty("content", "SYSTEM: You said you were acting or waiting (\"${response.reply.take(120)}\"), but returned empty tool_calls. Emit the actual tool_calls NOW with done=false, or reply honestly if you are completely finished.")
+                        addProperty("content", nudgeReason)
                     })
                     trimHistory(8)
                     continue
@@ -200,7 +210,7 @@ class AgentOrchestrator(
                 if (response.toolCalls.isEmpty()) {
                     break
                 }
-                ghostNudgeUsed = false
+                ghostNudgeCount = 0
 
                 val resultSummary = StringBuilder()
                 for (call in response.toolCalls) {

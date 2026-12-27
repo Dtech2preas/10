@@ -133,19 +133,25 @@ object JarvisSession : AgentListener {
             override fun run() {
                 try {
                     if (GoalManager.shouldNudge(appCtx, isRunning)) {
+                        val wasStuckRunning = isRunning
                         val g = GoalManager.recordNudge(appCtx)
-                        DiagnosticLog.log(
-                            "GOAL",
-                            "Idle ${g.idleTimeoutSecs}s -> auto-waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})"
-                        )
+                        if (wasStuckRunning) {
+                            DiagnosticLog.log("GOAL", "Watchdog: active turn stuck with no progress -> cancelling and waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})")
+                            cancelRun()
+                        } else {
+                            DiagnosticLog.log(
+                                "GOAL",
+                                "Idle ${g.idleTimeoutSecs}s -> auto-waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})"
+                            )
+                        }
                         submitUserPrompt(g.nudgeText)
                     }
                 } catch (_: Exception) {
                 }
-                goalHandler.postDelayed(this, 10_000L)
+                goalHandler.postDelayed(this, 5_000L)
             }
         }
-        goalHandler.postDelayed(tick, 10_000L)
+        goalHandler.postDelayed(tick, 5_000L)
     }
 
     fun addUiListener(listener: AgentListener) {
@@ -249,14 +255,14 @@ object JarvisSession : AgentListener {
                     lower.startsWith("add this to ") && lower.endsWith(" playlist") ->
                         "add_to_playlist" to lower.removePrefix("add this to ").removeSuffix(" playlist").trim()
                     lower.startsWith("queue ") && lower.length > 7 ->
-                        "queue" to clean.substringAfter(" ").trim()
+                        "queue" to clean.replace(Regex("^(?:queue\\s+)+", RegexOption.IGNORE_CASE), "").trim()
                     lower.startsWith("play ") && lower.length > 6 &&
                         !lower.contains("chess") && !lower.contains("game") &&
                         !lower.contains("the next") && !lower.contains("next move") &&
                         !lower.contains("move") &&
                         lower !in setOf("play music", "play", "play again", "play on", "play it", "play now") &&
                         !Regex("^play\\s+[a-hkqrnb][a-h1-8x+=#-]{1,5}$").matches(lower) ->
-                        "play" to clean.substringAfter(" ").trim()
+                        "play" to clean.replace(Regex("^(?:play\\s+)+", RegexOption.IGNORE_CASE), "").trim()
                     else -> null
                 }
                 if (headlessCmd != null && MusicBridge.isInstalled(ctx)) {
@@ -267,7 +273,23 @@ object JarvisSession : AgentListener {
                     scope.launch {
                         val res = MusicBridge.sendCommand(ctx, mCmd, mQuery)
                         if (res.ok) {
-                            postLocalAssistantMessage(res.message, speakIfEnabled = true)
+                            // Keep full song info in chat/logs, but speak short natural confirmations!
+                            val shortSpoken = when (mCmd) {
+                                "play", "play_favorites", "play_offline", "play_most_played", "play_playlist", "play_shared_queue", "play_custom_mix", "artist_radio" -> "Sure thing."
+                                "queue", "shared_queue_add" -> "Queued."
+                                "like_current" -> "Liked."
+                                "unlike_current" -> "Removed."
+                                "download" -> "Downloading."
+                                "clear_queue" -> "Cleared."
+                                "sleep_timer" -> if (mQuery == "cancel") "Timer cancelled." else if (mQuery == "status") res.message else "Timer set."
+                                "repeat_mode" -> "Done."
+                                "seek_relative" -> "Done."
+                                else -> res.message
+                            }
+                            postLocalAssistantMessage(res.message, speakIfEnabled = false)
+                            if (memory.loadConfig().voiceOut) {
+                                onSpeak(shortSpoken, false)
+                            }
                         } else {
                             // Graceful fallback to normal agent if older Music APK doesn't support bridge yet
                             DiagnosticLog.log("MUSIC", "Bridge failed (${res.message}) -> falling back to agent")

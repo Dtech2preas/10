@@ -180,7 +180,12 @@ class ToolRegistry(
                     if (ok) {
                         delay(if (x24AccessibilityService.isRealtimeMode()) 250 else 450)
                         access.markActionCompleted()
-                        outMsg += access.getPostActionDiff(snapBefore)
+                        val diff = access.getPostActionDiff(snapBefore)
+                        outMsg += diff
+                        // Catch single-tap empty Chess square mistakes live (e.g. tap_text("e4, empty") without tapping pawn first!)
+                        if (text.contains(", empty", ignoreCase = true) && !diff.contains("whiteMoveText")) {
+                            outMsg += "\n[WARNING: Tapped an EMPTY square with no move recorded! You MUST tap the piece FIRST — use tap_sequence([\"White Pawn on e2\", \"$text\"]) instead of tapping the destination alone, and DO NOT claim the move is on the board until whiteMoveText updates!]"
+                        }
                     }
                     ToolResult(call.id, call.name, ok, outMsg)
                 }
@@ -306,9 +311,15 @@ class ToolRegistry(
 
             // --- Apps & Web ---
             "open_app" -> {
-                val rawName = call.getString("name")
-                val resolvedAlias = appMemory.resolveAlias(rawName)
-                val (ok, msg) = commands.launchApp(resolvedAlias ?: rawName)
+                val rawName = call.getString("name").trim()
+                val strippedDomain = rawName.replace(Regex("\\.(com|net|org|io|app|co\\.za)$", RegexOption.IGNORE_CASE), "").trim()
+                val resolvedAlias = appMemory.resolveAlias(rawName) ?: appMemory.resolveAlias(strippedDomain)
+                var (ok, msg) = commands.launchApp(resolvedAlias ?: rawName)
+                if (!ok && strippedDomain.isNotEmpty() && !strippedDomain.equals(rawName, ignoreCase = true)) {
+                    val retry = commands.launchApp(strippedDomain)
+                    ok = retry.first
+                    msg = retry.second
+                }
                 if (ok) {
                     // Auto-learn alias mapping when a spoken name resolves cleanly to a package
                     val targetPkg = Regex("\\(([^)]+)\\)").find(msg)?.groupValues?.get(1).orEmpty()
