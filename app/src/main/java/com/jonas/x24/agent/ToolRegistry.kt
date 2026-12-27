@@ -410,7 +410,7 @@ class ToolRegistry(
                         fi
                     """.trimIndent()
                     val res = termux.runCommand(call.id, script, background = true, timeoutMs = 20_000L)
-                    res.copy(toolName = call.name)
+                    res.copy(name = call.name)
                 }
             }
 
@@ -541,7 +541,7 @@ class ToolRegistry(
                         printf '%s\n' "${'$'}LAST"
                     """.trimIndent()
                     val res = termux.runCommand(call.id, script, background = true, timeoutMs = (waitSecs + 25) * 1000L)
-                    res.copy(toolName = call.name)
+                    res.copy(name = call.name)
                 }
             }
 
@@ -553,7 +553,7 @@ class ToolRegistry(
                 } else {
                     val tmuxN = s.tmuxName()
                     val res = termux.runCommand(call.id, "tmux kill-session -t '$tmuxN' 2>/dev/null && echo 'Killed $tmuxN' || echo 'Was not running'", background = true, timeoutMs = 10_000L)
-                    res.copy(toolName = call.name)
+                    res.copy(name = call.name)
                 }
             }
 
