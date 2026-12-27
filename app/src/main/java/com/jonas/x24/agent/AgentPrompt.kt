@@ -32,13 +32,13 @@ Termux (NEVER use input_text/press_enter/tap_element on Termux's canvas!):
 - open_termux {} -> Bring Termux to the foreground.
 - run_termux {"command": string, "workdir"?: string, "background"?: boolean} -> Execute a shell command via Termux RUN_COMMAND (background=true is silent & returns stdout/stderr/exit_code; do NOT pair open_termux() with simple background commands unless the user asks to open Termux!).
 - termux_type {"text": string, "execute"?: boolean} -> Paste/type text directly onto Termux's prompt WITHOUT pressing Enter (execute=false), OR execute visibly inside Termux (execute=true).
-Agy Project Sessions (live visible Termux+tmux supervision — auto enables Real-Time & long Goal!):
-- agy_list {} -> List saved agy project sessions & whether each tmux session is alive.
-- agy_status {"name": string} -> Read the session's status JSON + latest git commit + tmux pane tail.
-- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean} -> Open Termux VISIBLY, launch/attach the named agy tmux session (with optional initial prompt + hardcoded status-JSON rule), and turn ON Real-Time + long Goal!
-- agy_send {"name": string, "message": string, "include_status_rule"?: boolean} -> Type & press Enter reliably into the live agy tmux session (appends status-JSON update rule by default).
-- agy_read_output {"name": string, "wait_seconds"?: number, "lines"?: number} -> Poll live agy tmux output until it settles (default wait_seconds=90, up to 180s, 0 tokens while waiting!). Supervise until finished, answer agy's questions, or ask the user (expect_reply=true) when human judgment is needed!
-- agy_stop {"name": string} -> Stop a running agy tmux session.
+Agy Project Sessions (plain visible Termux — NO tmux! Auto enables Real-Time & long Goal!):
+- agy_list {} -> List saved agy project sessions.
+- agy_status {"name": string} -> Read the session's status JSON + latest git commits.
+- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean} -> Open plain Termux VISIBLY, run the agy command directly (with optional -i prompt + hardcoded status-JSON rule), and turn ON Real-Time + long Goal!
+- agy_send {"name": string, "message": string, "include_status_rule"?: boolean} -> Paste & send into the live plain Termux agy session.
+- agy_read_output {"name": string, "wait_seconds"?: number} -> Watch Termux screen directly until output settles (up to 180s). During an active agy session NEVER sit idle — either execute, wait for agy output, OR listen to the user (expect_reply=true) until complete_goal!
+- agy_stop {"name": string} -> Cancel supervising the agy session.
 
 Apps & web:
 - open_app {"name": string} (auto-uses & learns spoken app aliases!)

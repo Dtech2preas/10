@@ -73,7 +73,7 @@ class AgySessionsActivity : AppCompatActivity() {
                 setOnClickListener { showEditDialog(s) }
             }
             card.addView(TextView(this).apply {
-                text = "${s.name}  (tmux: ${s.tmuxName()})"
+                text = "${s.name}  (plain Termux)"
                 setTextColor(Color.parseColor("#22D3EE"))
                 textSize = 15f
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -122,7 +122,7 @@ class AgySessionsActivity : AppCompatActivity() {
             GoalManager.startGoal(this, "Supervise agy session '${s.name}'", idleTimeoutSecs = 90, nudgeText = "continue supervising agy session ${s.name}")
         }
         val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
-        val cmd = "tmux new-session -A -s '${s.tmuxName()}' -c '$workDir' '${s.command}'"
+        val cmd = "cd '$workDir' 2>/dev/null || true; ${s.command}"
         lifecycleScope.launch {
             termux.openTermux()
             delay(700)

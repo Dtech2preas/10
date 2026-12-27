@@ -370,18 +370,14 @@ class ToolRegistry(
                 }
             }
 
-            // --- Termux / Agy Live Project Sessions (visible tmux supervision!) ---
+            // --- Termux / Agy Live Project Sessions (plain visible Termux, NO tmux!) ---
             "agy_list" -> {
                 val sessions = BrainStore.get(context).listAgySessions()
                 if (sessions.isEmpty()) {
                     ToolResult(call.id, call.name, true, "No agy sessions configured. Add one in Jarvis -> Config -> Agy Sessions.")
                 } else {
-                    val checkCmd = "tmux list-sessions -F '#{session_name}' 2>/dev/null || true"
-                    val liveRes = termux.runCommand(call.id, checkCmd, background = true, timeoutMs = 10_000L)
-                    val liveSet = liveRes.output.lines().map { it.trim() }.toSet()
                     val lines = sessions.map { s ->
-                        val alive = if (s.tmuxName() in liveSet) "RUNNING" else "idle"
-                        "• ${s.name} [$alive] repo=${s.repoPath} status=${s.statusJsonPath} — ${s.description}"
+                        "• ${s.name}: repo=${s.repoPath} status=${s.statusJsonPath} — ${s.description}"
                     }
                     ToolResult(call.id, call.name, true, lines.joinToString("\n"))
                 }
@@ -396,18 +392,12 @@ class ToolRegistry(
                 } else {
                     val repo = s.repoPath.ifBlank { "~" }
                     val jsonPath = s.statusJsonPath.ifBlank { "$repo/.jarvis_status.json" }
-                    val tmuxN = s.tmuxName()
                     val script = """
-                        echo "=== SESSION: ${s.name} (tmux=$tmuxN) ==="
-                        tmux has-session -t "$tmuxN" 2>/dev/null && echo "STATE: RUNNING" || echo "STATE: NOT RUNNING"
+                        echo "=== SESSION: ${s.name} ==="
                         echo "=== STATUS JSON ($jsonPath) ==="
                         if [ -f "$jsonPath" ]; then cat "$jsonPath"; echo ""; else echo "(no status json yet)"; fi
                         echo "=== GIT ==="
                         if [ -d "$repo/.git" ]; then git -C "$repo" log -3 --oneline && git -C "$repo" status -s | head -n 15; else echo "(no git repo at $repo)"; fi
-                        if tmux has-session -t "$tmuxN" 2>/dev/null; then
-                          echo "=== LIVE PANE TAIL ==="
-                          tmux capture-pane -pt "$tmuxN" -S -35 2>/dev/null || true
-                        fi
                     """.trimIndent()
                     val res = termux.runCommand(call.id, script, background = true, timeoutMs = 20_000L)
                     res.copy(name = call.name)
@@ -423,28 +413,18 @@ class ToolRegistry(
                     val avail = BrainStore.get(context).listAgySessions().joinToString(", ") { it.name }.ifEmpty { "none" }
                     ToolResult(call.id, call.name, false, "No agy session named \"$name\". Available: $avail")
                 } else {
-                    val tmuxN = s.tmuxName()
                     val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
                     val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "$workDir/.jarvis_status.json" })
                     val fullPrompt = if (prompt.isNotBlank()) "$prompt\n\n[STATUS UPDATE RULE: $rule]" else ""
                     val promptB64 = android.util.Base64.encodeToString(fullPrompt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
                     val launchCmd = if (fullPrompt.isNotBlank()) {
-                        "mkdir -p '$workDir' 2>/dev/null || true; cd '$workDir' 2>/dev/null || true; " +
-                            "if tmux has-session -t '$tmuxN' 2>/dev/null; then " +
-                            "MSG=\$(echo '$promptB64' | base64 -d); tmux send-keys -t '$tmuxN' -l \"\$MSG\" && sleep 0.2 && tmux send-keys -t '$tmuxN' Enter; " +
-                            "else " +
-                            "MSG=\$(echo '$promptB64' | base64 -d); tmux new-session -d -s '$tmuxN' -c '$workDir' \"${s.command} -i \\\"\$(printf '%s' \"\$MSG\" | sed 's/\"/\\\\\"/g')\\\"\"; " +
-                            "fi; exec tmux attach-session -t '$tmuxN'"
+                        "cd '$workDir' 2>/dev/null || true; MSG=$(echo '$promptB64' | base64 -d); ${s.command} -i \"${'$'}MSG\""
                     } else {
-                        "tmux new-session -A -s '$tmuxN' -c '$workDir' '${s.command}'"
+                        "cd '$workDir' 2>/dev/null || true; ${s.command}"
                     }
                     if (autoLong) {
                         val cfg = memory.loadConfig()
-                        val updatedCfg = cfg.copy(
-                            realtimeMode = true,
-                            maxSteps = maxOf(cfg.maxSteps, 250)
-                        )
-                        memory.saveConfig(updatedCfg)
+                        memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
                         x24AccessibilityService.setRealtimeMode(true)
                         if (!GoalManager.load(context).active) {
                             GoalManager.startGoal(
@@ -458,12 +438,12 @@ class ToolRegistry(
                     termux.openTermux()
                     delay(800)
                     val res = termux.runCommand(call.id, launchCmd, workDir = workDir, background = false)
-                    val note = if (autoLong) " (Real-Time ON, MaxSteps>=250, long Goal active!)" else ""
+                    val note = if (autoLong) " (plain Termux, Real-Time ON, MaxSteps>=250, long Goal active!)" else ""
                     ToolResult(
                         call.id,
                         call.name,
                         res.ok,
-                        "Launched visible agy session '${s.name}' in Termux (tmux=$tmuxN)$note. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch progress and respond!"
+                        "Launched plain agy session '${s.name}' in Termux$note. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch it respond — NEVER sit idle; either wait for output or ask the user (expect_reply=true)!"
                     )
                 }
             }
@@ -477,27 +457,34 @@ class ToolRegistry(
                     ToolResult(call.id, call.name, false, "No agy session named \"$name\".")
                 } else if (msg.isBlank()) {
                     ToolResult(call.id, call.name, false, "Missing 'message' for agy_send.")
+                } else if (access == null) {
+                    ToolResult(call.id, call.name, false, "Accessibility is OFF — cannot paste into plain Termux.")
                 } else {
-                    val tmuxN = s.tmuxName()
                     val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "${s.repoPath}/.jarvis_status.json" })
                     val fullMsg = if (includeRule) "$msg\n\n[STATUS UPDATE RULE: $rule]" else msg
-                    val b64 = android.util.Base64.encodeToString(fullMsg.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                    val script = """
-                        if ! tmux has-session -t '$tmuxN' 2>/dev/null; then
-                          echo "NOT_RUNNING"
-                          exit 1
-                        fi
-                        MSG=$(echo '$b64' | base64 -d)
-                        tmux send-keys -t '$tmuxN' -l "${'$'}MSG"
-                        sleep 0.25
-                        tmux send-keys -t '$tmuxN' Enter
-                        echo "SENT OK to $tmuxN"
-                    """.trimIndent()
-                    val res = termux.runCommand(call.id, script, background = true, timeoutMs = 15_000L)
-                    if (res.output.contains("NOT_RUNNING")) {
-                        ToolResult(call.id, call.name, false, "Session '${s.name}' ($tmuxN) is not running. Call agy_start {\"name\":\"${s.name}\",\"prompt\":\"...\"} first.")
+                    if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
+                        termux.openTermux()
+                        delay(800)
+                    }
+                    commands.clipboardSet(fullMsg)
+                    delay(150)
+                    val dm = context.resources.displayMetrics
+                    access.longClick(dm.widthPixels * 0.5f, dm.heightPixels * 0.35f)
+                    delay(550)
+                    val pasted = access.clickNodeByText("Paste") || run {
+                        delay(300)
+                        access.clickNodeByText("Paste")
+                    }
+                    if (!pasted) {
+                        ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux. Tell the user or use agy_start with a fresh prompt.")
                     } else {
-                        ToolResult(call.id, call.name, res.ok, "Sent to live agy session '${s.name}' (Enter pressed). Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to wait for response!")
+                        delay(250)
+                        val sent = access.clickNodeByText("ENTER") || access.pressEnterOrSubmit()
+                        if (sent) {
+                            ToolResult(call.id, call.name, true, "Pasted & sent to live agy session '${s.name}' in Termux. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch its reply!")
+                        } else {
+                            ToolResult(call.id, call.name, true, "Pasted into Termux prompt (could not confirm Enter tap — check screen or ask user to press Enter, then watch output).")
+                        }
                     }
                 }
             }
@@ -505,56 +492,39 @@ class ToolRegistry(
             "agy_read_output" -> {
                 val name = call.getString("name")
                 val waitSecs = call.getInt("wait_seconds", 60).coerceIn(0, 180)
-                val lines = call.getInt("lines", 60).coerceIn(15, 160)
-                val s = BrainStore.get(context).findAgySession(name)
-                if (s == null) {
-                    ToolResult(call.id, call.name, false, "No agy session named \"$name\".")
+                if (access == null) {
+                    ToolResult(call.id, call.name, false, "Accessibility is OFF — cannot read live Termux output.")
                 } else {
-                    val tmuxN = s.tmuxName()
-                    val script = """
-                        if ! tmux has-session -t '$tmuxN' 2>/dev/null; then
-                          echo "SESSION_NOT_RUNNING"
-                          exit 1
-                        fi
-                        LAST=$(tmux capture-pane -pt '$tmuxN' -S -$lines 2>/dev/null || true)
-                        if [ "$waitSecs" -gt 0 ]; then
-                          STABLE=0
-                          ELAPSED=0
-                          while [ "${'$'}ELAPSED" -lt "$waitSecs" ]; do
-                            sleep 3
-                            ELAPSED=$((ELAPSED + 3))
-                            CUR=$(tmux capture-pane -pt '$tmuxN' -S -$lines 2>/dev/null || true)
-                            if [ "${'$'}CUR" = "${'$'}LAST" ]; then
-                              STABLE=$((STABLE + 3))
-                              if [ "${'$'}STABLE" -ge 9 ]; then
-                                break
-                              fi
-                            else
-                              STABLE=0
-                              LAST="${'$'}CUR"
-                            fi
-                          done
-                          echo "=== LIVE OUTPUT (waited ${'$'}ELAPSED s, stable=${'$'}STABLE s) ==="
-                        else
-                          echo "=== LIVE OUTPUT ==="
-                        fi
-                        printf '%s\n' "${'$'}LAST"
-                    """.trimIndent()
-                    val res = termux.runCommand(call.id, script, background = true, timeoutMs = (waitSecs + 25) * 1000L)
-                    res.copy(name = call.name)
+                    if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
+                        termux.openTermux()
+                        delay(600)
+                    }
+                    val snap = access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                    if (waitSecs > 0) {
+                        val deadline = System.currentTimeMillis() + (waitSecs * 1000L)
+                        var lastText = snap
+                        var stableMs = 0L
+                        while (System.currentTimeMillis() < deadline) {
+                            delay(3000L)
+                            val cur = access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                            if (cur == lastText) {
+                                stableMs += 3000L
+                                if (stableMs >= 9000L) break
+                            } else {
+                                stableMs = 0L
+                                lastText = cur
+                            }
+                        }
+                        ToolResult(call.id, call.name, true, "=== LIVE AGY SCREEN ('$name', settled) ===\n${lastText.take(6500)}")
+                    } else {
+                        ToolResult(call.id, call.name, true, "=== LIVE AGY SCREEN ('$name') ===\n${snap.take(6500)}")
+                    }
                 }
             }
 
             "agy_stop" -> {
-                val name = call.getString("name")
-                val s = BrainStore.get(context).findAgySession(name)
-                if (s == null) {
-                    ToolResult(call.id, call.name, false, "No agy session named \"$name\".")
-                } else {
-                    val tmuxN = s.tmuxName()
-                    val res = termux.runCommand(call.id, "tmux kill-session -t '$tmuxN' 2>/dev/null && echo 'Killed $tmuxN' || echo 'Was not running'", background = true, timeoutMs = 10_000L)
-                    res.copy(name = call.name)
-                }
+                GoalManager.cancelGoal(context)
+                ToolResult(call.id, call.name, true, "Stopped supervising agy session (Goal cancelled). Press Ctrl+C in Termux if you want to exit agy itself.")
             }
 
             // --- Apps & Web ---

@@ -125,6 +125,44 @@ object JarvisSession : AgentListener {
 
     private val goalHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var goalWatchdogStarted = false
+    private var pendingAgyMemoRunnable: Runnable? = null
+
+    private fun cancelPendingAgyMemo() {
+        pendingAgyMemoRunnable?.let { goalHandler.removeCallbacks(it) }
+        pendingAgyMemoRunnable = null
+    }
+
+    private fun formatAgyBriefing(name: String, rawOut: String): String {
+        return try {
+            val jsonPart = rawOut.substringAfter("===JSON===").substringBefore("===GIT===").trim()
+            val gitPart = rawOut.substringAfter("===GIT===").trim()
+            if (jsonPart.startsWith("{")) {
+                val o = com.google.gson.JsonParser.parseString(jsonPart).asJsonObject
+                val ver = o.get("version")?.asString.orEmpty()
+                val commit = o.get("latest_commit")?.asString.orEmpty()
+                val ci = o.get("ci_status")?.asString.orEmpty()
+                val goal = o.get("current_goal")?.asString.orEmpty()
+                val nextArr = o.getAsJsonArray("next_steps")
+                val nextStr = if (nextArr != null && nextArr.size() > 0) nextArr.take(2).joinToString(", ") { it.asString } else ""
+                buildString {
+                    append("Session $name memo: ")
+                    if (ver.isNotBlank()) append("latest build $ver")
+                    if (commit.isNotBlank()) append(" at commit $commit")
+                    if (ci.isNotBlank()) append(" ($ci)")
+                    append(". ")
+                    if (goal.isNotBlank()) append("Goal: $goal ")
+                    if (nextStr.isNotBlank()) append("Next: $nextStr. ")
+                    append("What do you want me to do?")
+                }.trim()
+            } else if (gitPart.isNotBlank()) {
+                "Session $name has no status memo yet. Latest git commit: ${gitPart.lines().firstOrNull().orEmpty()}. What do you want me to do?"
+            } else {
+                "Session $name is open, with no status memo saved yet. What should we work on?"
+            }
+        } catch (_: Exception) {
+            "Session $name is open. What should we work on?"
+        }
+    }
 
     private fun startGoalWatchdog(appCtx: Context) {
         if (goalWatchdogStarted) return
@@ -179,6 +217,7 @@ object JarvisSession : AgentListener {
         }
 
         lastInteractionAt = System.currentTimeMillis()
+        cancelPendingAgyMemo()
         com.jonas.x24.services.x24AccessibilityService.touchActivity()
         appContextRef?.let { GoalManager.markProgress(it) }
         voice.stop()
@@ -196,22 +235,58 @@ object JarvisSession : AgentListener {
                     postLocalAssistantMessage(msg, speakIfEnabled = true)
                     return
                 }
-                if (lowerAgy.startsWith("open agy ") && lowerAgy.length > 9) {
-                    val target = lowerAgy.removePrefix("open agy ").trim()
+                val agyLaunchRegex = Regex("^(?:run|open|start|launch)\\s+(?:the\\s+)?(?:termux|teenux|termex|agy)\\s+(?:session\\s+)?(.+)$")
+                val agyMatch = agyLaunchRegex.find(lowerAgy)
+                if (agyMatch != null) {
+                    val target = agyMatch.groupValues[1].trim()
                     val s = BrainStore.get(ctx).findAgySession(target)
                     if (s != null) {
-                        DiagnosticLog.log("AGY", "Fast launch visible tmux session '${s.name}'")
+                        DiagnosticLog.log("AGY", "Plain Termux launch '${s.name}' (no tmux)")
                         items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
                         uiListeners.forEach { it.onAddItem(items.last()) }
                         scope.launch {
+                            // Auto long session: Real-Time ON, MaxSteps >= 250, continuous Goal active!
+                            val cfg = memory.loadConfig()
+                            memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
+                            com.jonas.x24.services.x24AccessibilityService.setRealtimeMode(true)
+                            GoalManager.startGoal(
+                                ctx,
+                                "Supervise agy session '${s.name}'",
+                                idleTimeoutSecs = 90,
+                                nudgeText = "continue supervising agy session ${s.name}"
+                            )
+
                             val tBridge = TermuxBridge(ctx)
                             val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
-                            val launchCmd = "tmux new-session -A -s '${s.tmuxName()}' -c '$workDir' '${s.command}'"
+                            val jsonPath = s.statusJsonPath.ifBlank { "$workDir/.jarvis_status.json" }
+
+                            // Open plain Termux and launch agy directly (NO tmux!)
                             tBridge.openTermux()
                             kotlinx.coroutines.delay(700)
-                            tBridge.runCommand("agy_fast", launchCmd, workDir = workDir, background = false)
-                            postLocalAssistantMessage("Opening agy session '${s.name}' in Termux.", speakIfEnabled = false)
-                            if (memory.loadConfig().voiceOut) onSpeak("Opening ${s.name}.", false)
+                            val plainCmd = "cd '$workDir' 2>/dev/null || true; ${s.command}"
+                            tBridge.runCommand("agy_fast", plainCmd, workDir = workDir, background = false)
+
+                            // Silently grab status JSON + latest git commit for the silence fallback briefing!
+                            val briefScript = "echo '===JSON==='; [ -f '$jsonPath' ] && cat '$jsonPath' || true; echo ''; echo '===GIT==='; [ -d '$workDir/.git' ] && git -C '$workDir' log -1 --oneline || true"
+                            val briefRes = tBridge.runCommand("agy_brief", briefScript, workDir = workDir, background = true, timeoutMs = 10_000L)
+                            val briefing = formatAgyBriefing(s.name, briefRes.output)
+
+                            postLocalAssistantMessage("Opened '${s.name}' in Termux (plain mode, Real-Time & Goal ON). Tell me what to do — or stay silent to hear the latest build memo.", speakIfEnabled = false)
+                            if (memory.loadConfig().voiceOut) {
+                                onSpeak("Opened ${s.name}. What should we do?", true)
+                            } else {
+                                triggerAutoListen(false)
+                            }
+                            // If the user doesn't speak within 9 seconds, read the full memo + latest build and re-open mic!
+                            cancelPendingAgyMemo()
+                            val memoTask = Runnable {
+                                if (!isRunning && pendingConfirmId == null) {
+                                    DiagnosticLog.log("AGY", "User silent after launch -> reading memo & latest build for '${s.name}'")
+                                    postLocalAssistantMessage(briefing, speakIfEnabled = true, expectReply = true)
+                                }
+                            }
+                            pendingAgyMemoRunnable = memoTask
+                            goalHandler.postDelayed(memoTask, 9_500L)
                         }
                         return
                     }

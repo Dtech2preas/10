@@ -35,7 +35,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Save your agy project conversations. Say 'open agy &lt;name&gt;', 'status on &lt;name&gt;', or 'tell &lt;name&gt; to ...' — Jarvis runs it visibly in Termux+tmux with Real-Time &amp; Goal ON!"
+        android:text="Save your agy project conversations. Say 'run the termux session &lt;name&gt;' — Jarvis opens plain Termux (no tmux), turns on Real-Time &amp; Goal, opens live mic, and reads the build memo if you stay silent!"
         android:textSize="12sp"
         android:textColor="@color/text_secondary"
         android:layout_marginBottom="12dp" />

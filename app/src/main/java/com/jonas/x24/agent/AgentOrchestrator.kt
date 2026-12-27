@@ -99,7 +99,7 @@ class AgentOrchestrator(
             RegexOption.IGNORE_CASE
         )
         val ghostFalsePositiveRegex = Regex(
-            "(is\\s+now\\s+playing|now\\s+playing\\s+on|enjoy\\s+the|queued\\s+in|i\\s+can\\s+reopen|if\\s+you\\s+want|tell\\s+me\\s+the)",
+            "(is\\s+now\\s+playing|is\\s+playing\\s+now|now\\s+playing\\s+on|enjoy\\s+the|queued\\s+in|i\\s+can\\s+reopen|if\\s+you\\s+want|tell\\s+me\\s+the)",
             RegexOption.IGNORE_CASE
         )
 
