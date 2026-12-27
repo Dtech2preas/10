@@ -221,6 +221,13 @@ class AgentOrchestrator(
 
                 val resultSummary = StringBuilder()
                 val batchHasHeadlessMusic = response.toolCalls.any { it.name.startsWith("music_") }
+                val batchHasBgTermux = response.toolCalls.any {
+                    it.name == "run_termux" && (!it.args.has("background") || it.getBoolean("background", true))
+                }
+                val batchHasAgy = response.toolCalls.any { it.name.startsWith("agy_") }
+                val userAskedOpenTermux = userText.contains("open termux", true) ||
+                    userText.contains("show termux", true) ||
+                    userText.contains("launch termux", true)
                 for (call in response.toolCalls) {
                     currentCoroutineContext().ensureActive()
                     // Skip redundant open_app("com.dtech.ourmusic") when a headless music_* tool is in the same batch!
@@ -231,6 +238,12 @@ class AgentOrchestrator(
                             resultSummary.append("[open_app SKIPPED]: Music is already controlled headlessly — no need to open the app.\n")
                             continue
                         }
+                    }
+                    // Skip redundant open_termux() for silent background run_termux commands (keep visible for agy_* or explicit requests!)
+                    if (batchHasBgTermux && !batchHasAgy && !userAskedOpenTermux && call.name == "open_termux") {
+                        DiagnosticLog.log("TERMUX", "Skipped open_termux() for silent background command")
+                        resultSummary.append("[open_termux SKIPPED]: Running silently in background without interrupting user's screen.\n")
+                        continue
                     }
                     val argsText = call.args.toString().take(160)
                     val cardId = UUID.randomUUID().toString()

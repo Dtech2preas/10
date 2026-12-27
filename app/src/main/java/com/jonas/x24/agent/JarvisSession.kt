@@ -187,6 +187,35 @@ object JarvisSession : AgentListener {
         if (!attachScreenshot && preloadedScreenshotBase64.isNullOrBlank()) {
             val ctx = appContextRef
             if (ctx != null) {
+                val lowerAgy = clean.lowercase().replace(Regex("[.!?,'\"]+"), "").trim()
+                if (lowerAgy in setOf("list agy sessions", "agy sessions", "my agy sessions")) {
+                    val list = BrainStore.get(ctx).listAgySessions()
+                    val msg = if (list.isEmpty()) "No agy sessions saved yet." else "Agy sessions: ${list.joinToString(", ") { it.name }}."
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    postLocalAssistantMessage(msg, speakIfEnabled = true)
+                    return
+                }
+                if (lowerAgy.startsWith("open agy ") && lowerAgy.length > 9) {
+                    val target = lowerAgy.removePrefix("open agy ").trim()
+                    val s = BrainStore.get(ctx).findAgySession(target)
+                    if (s != null) {
+                        DiagnosticLog.log("AGY", "Fast launch visible tmux session '${s.name}'")
+                        items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                        uiListeners.forEach { it.onAddItem(items.last()) }
+                        scope.launch {
+                            val tBridge = TermuxBridge(ctx)
+                            val workDir = s.repoPath.ifBlank { TermuxBridge.TERMUX_HOME }
+                            val launchCmd = "tmux new-session -A -s '${s.tmuxName()}' -c '$workDir' '${s.command}'"
+                            tBridge.openTermux()
+                            kotlinx.coroutines.delay(700)
+                            tBridge.runCommand("agy_fast", launchCmd, workDir = workDir, background = false)
+                            postLocalAssistantMessage("Opening agy session '${s.name}' in Termux.", speakIfEnabled = false)
+                            if (memory.loadConfig().voiceOut) onSpeak("Opening ${s.name}.", false)
+                        }
+                        return
+                    }
+                }
                 // Headless D-TECH Music shortcut ($0 tokens, zero screen takeover!)
                 val lower = clean.lowercase().replace(Regex("[.!?,'\"]+"), "").trim()
                 val headlessCmd: Pair<String, String>? = when {

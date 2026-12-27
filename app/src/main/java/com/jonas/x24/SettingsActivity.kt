@@ -389,6 +389,10 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(android.content.Intent(this, BrainActivity::class.java))
         }
 
+        findViewById<Button>(R.id.btnOpenAgySessions).setOnClickListener {
+            startActivity(android.content.Intent(this, AgySessionsActivity::class.java))
+        }
+
         findViewById<Button>(R.id.btnExportBrain).setOnClickListener {
             val (_, msg) = BrainBackupManager.exportToPublicDocuments(this, memory, appMemory)
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

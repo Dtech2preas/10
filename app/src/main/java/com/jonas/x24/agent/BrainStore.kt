@@ -39,6 +39,19 @@ data class BrainLesson(
     val updatedAt: Long
 )
 
+data class AgySession(
+    val id: Long,
+    val name: String,
+    val command: String,
+    val repoPath: String,
+    val statusJsonPath: String,
+    val description: String,
+    val autoUpdateRule: String,
+    val updatedAt: Long
+) {
+    fun tmuxName(): String = "jarvis_agy_" + name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "default" }
+}
+
 /**
  * Dedicated local SQLite Brain for Jarvis (100% offline, selective recall).
  * Splits knowledge into 4 focused compartments so Jarvis only loads the exact
@@ -95,7 +108,22 @@ class BrainStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS agy_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                command TEXT NOT NULL,
+                repo_path TEXT NOT NULL,
+                status_json_path TEXT NOT NULL,
+                description TEXT NOT NULL,
+                auto_update_rule TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
         seedDefaultPlaybooks(db)
+        seedDefaultAgySessions(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -104,7 +132,36 @@ class BrainStore private constructor(context: Context) :
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS agy_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                command TEXT NOT NULL,
+                repo_path TEXT NOT NULL,
+                status_json_path TEXT NOT NULL,
+                description TEXT NOT NULL,
+                auto_update_rule TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
         seedDefaultPlaybooks(db)
+        seedDefaultAgySessions(db)
+    }
+
+    private fun seedDefaultAgySessions(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("name", "jarvis")
+            put("command", "agy --conversation=4171104a-786c-48a6-86eb-0bd80e889fef --dangerously-skip-permissions")
+            put("repo_path", "/data/data/com.termux/files/home/10")
+            put("status_json_path", "/data/data/com.termux/files/home/10/.jarvis_status.json")
+            put("description", "Main Jarvis (x24) Android AI assistant project (Dtech2preas/10).")
+            put("auto_update_rule", DEFAULT_AGY_STATUS_RULE)
+            put("updated_at", now)
+        }
+        db.insertWithOnConflict("agy_sessions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     private fun seedDefaultPlaybooks(db: SQLiteDatabase) {
@@ -338,6 +395,55 @@ class BrainStore private constructor(context: Context) :
     fun deleteLesson(id: Long): Boolean =
         writableDatabase.delete("lessons", "id = ?", arrayOf(id.toString())) > 0
 
+    // --- Termux / Agy Project Sessions ---
+
+    fun listAgySessions(): List<AgySession> {
+        val out = mutableListOf<AgySession>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, command, repo_path, status_json_path, description, auto_update_rule, updated_at FROM agy_sessions ORDER BY name COLLATE NOCASE",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(AgySession(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getLong(7)))
+            }
+        }
+        return out
+    }
+
+    fun findAgySession(query: String): AgySession? {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return null
+        val all = listAgySessions()
+        return all.firstOrNull { it.name.equals(q, ignoreCase = true) }
+            ?: all.firstOrNull { it.name.lowercase().contains(q) || q.contains(it.name.lowercase()) }
+    }
+
+    fun upsertAgySession(
+        name: String,
+        command: String,
+        repoPath: String,
+        statusJsonPath: String,
+        description: String,
+        autoUpdateRule: String = DEFAULT_AGY_STATUS_RULE
+    ): Boolean {
+        val n = name.trim()
+        val cmd = command.trim()
+        if (n.isEmpty() || cmd.isEmpty()) return false
+        val cv = ContentValues().apply {
+            put("name", n)
+            put("command", cmd)
+            put("repo_path", repoPath.trim())
+            put("status_json_path", statusJsonPath.trim())
+            put("description", description.trim())
+            put("auto_update_rule", autoUpdateRule.trim().ifBlank { DEFAULT_AGY_STATUS_RULE })
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertWithOnConflict("agy_sessions", null, cv, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+    }
+
+    fun deleteAgySession(name: String): Boolean =
+        writableDatabase.delete("agy_sessions", "lower(name) = lower(?)", arrayOf(name.trim())) > 0
+
     // --- Selective Context Recall ---
 
     private fun extractKeywords(text: String): Set<String> =
@@ -426,6 +532,16 @@ class BrainStore private constructor(context: Context) :
             topLessons.forEach { l -> sb.append("• Avoid: ${l.mistake} -> Do: ${l.fix}\n") }
         }
 
+        // 5. Relevant Termux / Agy project sessions
+        val sessions = listAgySessions()
+        if (sessions.isNotEmpty() && (activePkg == "com.termux" || keywords.any { it in setOf("agy", "session", "build", "commit", "project") } ||
+                sessions.any { s -> userText.lowercase().contains(s.name.lowercase()) })) {
+            sb.append("AGY_SESSIONS:\n")
+            sessions.take(6).forEach { s ->
+                sb.append("• ${s.name}: repo=${s.repoPath} status_json=${s.statusJsonPath} (${s.description.take(90)})\n")
+            }
+        }
+
         return sb.toString().trim()
     }
 
@@ -503,6 +619,18 @@ class BrainStore private constructor(context: Context) :
                 })
             }
         })
+        add("agy_sessions", JsonArray().apply {
+            listAgySessions().forEach { s ->
+                add(JsonObject().apply {
+                    addProperty("name", s.name)
+                    addProperty("command", s.command)
+                    addProperty("repo_path", s.repoPath)
+                    addProperty("status_json_path", s.statusJsonPath)
+                    addProperty("description", s.description)
+                    addProperty("auto_update_rule", s.autoUpdateRule)
+                })
+            }
+        })
     }
 
     fun importFromJsonObject(obj: JsonObject): Int {
@@ -552,6 +680,20 @@ class BrainStore private constructor(context: Context) :
                 ) added++
             }
         }
+        if (obj.has("agy_sessions") && obj.get("agy_sessions").isJsonArray) {
+            for (el in obj.getAsJsonArray("agy_sessions")) {
+                val o = el.asJsonObject
+                if (upsertAgySession(
+                        o.get("name")?.asString.orEmpty(),
+                        o.get("command")?.asString.orEmpty(),
+                        o.get("repo_path")?.asString.orEmpty(),
+                        o.get("status_json_path")?.asString.orEmpty(),
+                        o.get("description")?.asString.orEmpty(),
+                        o.get("auto_update_rule")?.asString ?: DEFAULT_AGY_STATUS_RULE
+                    )
+                ) added++
+            }
+        }
         return added
     }
 
@@ -562,6 +704,9 @@ class BrainStore private constructor(context: Context) :
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
         private const val CURRENT_PLAYBOOK_VER = 2
+
+        const val DEFAULT_AGY_STATUS_RULE =
+            "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."
 
         private val STOP_WORDS = setOf(
             "the", "and", "for", "with", "that", "this", "from", "have", "what", "when",
