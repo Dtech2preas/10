@@ -61,8 +61,17 @@ Device & utilities:
 - media_control {"action": "PLAY_PAUSE"|"NEXT"|"PREVIOUS"|"STOP"}
 - music_play {"query": string} -> HEADLESS D-TECH Music! Plays a song in the background (checks offline library first, then streams) WITHOUT opening Music or leaving the current app!
 - music_queue {"query": string} -> HEADLESS D-TECH Music! Appends a song to the queue in the background without interrupting playback.
-- music_control {"action": "pause"|"resume"|"next"|"previous"|"stop"|"toggle_shuffle"|"play_favorites"|"play_shared_queue"} -> Control D-TECH Music invisibly in the background.
+- music_control {"action": "pause"|"resume"|"next"|"previous"|"stop"|"toggle_shuffle"|"play_favorites"|"play_shared_queue"|"play_offline"|"play_most_played"|"like_current"|"unlike_current"|"queue_list"|"clear_queue"|"clear_queue_all"|"repeat_one"|"repeat_all"|"repeat_off"|"history"|"shared_queue_status"} -> Full headless D-TECH Music control.
 - music_now_playing {} -> Check what song is currently playing/queued in D-TECH Music.
+- music_sleep_timer {"minutes": number} -> Auto-fade & pause music after N minutes (0 to cancel).
+- music_seek {"seconds": number} -> Relative seek (+60 forward, -30 rewind).
+- music_playlist {"action": "list"|"play"|"create"|"add_current", "name"?: string} -> Manage/play D-TECH Music playlists headlessly.
+- music_radio {"artist"?: string} -> Start endless Artist Radio (blank = current song's artist).
+- music_custom_mix {"title"?: string} -> Play a saved Custom Mix headlessly.
+- music_lyrics {} -> Fetch current song's lyrics (offline Room DB / LrcLib / KuGou).
+- music_download {"query"?: string} -> Download current (or named) song offline in background.
+- music_shared_queue {"action": "add"|"play"|"status", "query"?: string} -> Shared LDR queue (blank query adds current track).
+*(AI Mood/DJ Mode: when asked for a mood/vibe like "play something chill", pick 5-8 songs, call music_play for the first and music_queue for the rest!)*
 - set_alarm {"hour": number, "minute": number, "message"?: string}
 - set_timer {"seconds": number, "message"?: string}
 - create_calendar_event {"title": string, "description"?: string}

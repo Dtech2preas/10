@@ -47,7 +47,7 @@ object MusicBridge {
         context: Context,
         cmd: String,
         query: String = "",
-        timeoutMs: Long = if (cmd == "play" || cmd == "queue") 12_000L else 4_000L
+        timeoutMs: Long = if (cmd in setOf("play", "queue", "artist_radio", "lyrics", "download", "shared_queue_add")) 15_000L else 4_500L
     ): MusicCommandResult {
         if (!isInstalled(context)) {
             return MusicCommandResult(false, "D-TECH Music (com.dtech.ourmusic) is not installed.")

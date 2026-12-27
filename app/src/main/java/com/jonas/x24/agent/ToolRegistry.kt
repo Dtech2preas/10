@@ -532,12 +532,75 @@ class ToolRegistry(
 
             "music_control" -> {
                 val action = call.getString("action", "now_playing").lowercase()
-                val res = MusicBridge.sendCommand(context, action)
+                val mapped: Pair<String, String> = when (action) {
+                    "repeat_one" -> "repeat_mode" to "one"
+                    "repeat_all" -> "repeat_mode" to "all"
+                    "repeat_off" -> "repeat_mode" to "off"
+                    "clear_queue_all" -> "clear_queue" to "all"
+                    else -> action to call.getString("query")
+                }
+                val res = MusicBridge.sendCommand(context, mapped.first, mapped.second)
                 ToolResult(call.id, call.name, res.ok, res.message)
             }
 
             "music_now_playing" -> {
                 val res = MusicBridge.sendCommand(context, "now_playing")
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_sleep_timer" -> {
+                val mins = call.getInt("minutes", 0)
+                val q = if (mins <= 0) "cancel" else mins.toString()
+                val res = MusicBridge.sendCommand(context, "sleep_timer", q)
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_seek" -> {
+                val secs = call.getInt("seconds", 30)
+                val res = MusicBridge.sendCommand(context, "seek_relative", secs.toString())
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_playlist" -> {
+                val act = call.getString("action", "list").lowercase()
+                val cmd = when (act) {
+                    "play" -> "play_playlist"
+                    "create" -> "create_playlist"
+                    "add_current", "add" -> "add_to_playlist"
+                    else -> "list_playlists"
+                }
+                val res = MusicBridge.sendCommand(context, cmd, call.getString("name"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_radio" -> {
+                val res = MusicBridge.sendCommand(context, "artist_radio", call.getString("artist"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_custom_mix" -> {
+                val res = MusicBridge.sendCommand(context, "play_custom_mix", call.getString("title"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_lyrics" -> {
+                val res = MusicBridge.sendCommand(context, "lyrics")
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_download" -> {
+                val res = MusicBridge.sendCommand(context, "download", call.getString("query"))
+                ToolResult(call.id, call.name, res.ok, res.message)
+            }
+
+            "music_shared_queue" -> {
+                val act = call.getString("action", "status").lowercase()
+                val cmd = when (act) {
+                    "add" -> "shared_queue_add"
+                    "play" -> "play_shared_queue"
+                    else -> "shared_queue_status"
+                }
+                val res = MusicBridge.sendCommand(context, cmd, call.getString("query"))
                 ToolResult(call.id, call.name, res.ok, res.message)
             }
 

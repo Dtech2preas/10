@@ -181,15 +181,73 @@ object JarvisSession : AgentListener {
         if (!attachScreenshot && preloadedScreenshotBase64.isNullOrBlank()) {
             val ctx = appContextRef
             if (ctx != null) {
-                // Headless D-TECH Music shortcut ("play robbery", "queue ...", "play my favorites", "whats playing")
+                // Headless D-TECH Music shortcut ($0 tokens, zero screen takeover!)
                 val lower = clean.lowercase().replace(Regex("[.!?,'\"]+"), "").trim()
                 val headlessCmd: Pair<String, String>? = when {
                     lower in setOf("whats playing", "what is playing", "now playing", "what song is this") ->
                         "now_playing" to ""
+                    lower in setOf("like this song", "love this song", "favorite this song", "add to favorites", "add this to favorites") ->
+                        "like_current" to ""
+                    lower in setOf("unlike this song", "remove from favorites", "unfavorite this song") ->
+                        "unlike_current" to ""
+                    lower in setOf("lyrics", "show lyrics", "what are the lyrics", "song lyrics") ->
+                        "lyrics" to ""
+                    lower in setOf("whats up next", "what is up next", "show queue", "music queue", "whats in the queue", "list queue") ->
+                        "queue_list" to ""
+                    lower in setOf("clear queue", "clear music queue") ->
+                        "clear_queue" to ""
+                    lower in setOf("repeat this song", "repeat one", "loop this song", "loop song") ->
+                        "repeat_mode" to "one"
+                    lower in setOf("repeat all", "loop queue", "loop all") ->
+                        "repeat_mode" to "all"
+                    lower in setOf("repeat off", "stop repeating", "no repeat") ->
+                        "repeat_mode" to "off"
+                    lower in setOf("cancel sleep timer", "stop sleep timer", "sleep timer off") ->
+                        "sleep_timer" to "cancel"
+                    lower in setOf("sleep timer status", "how long on sleep timer") ->
+                        "sleep_timer" to "status"
+                    Regex("^(?:stop music in|sleep timer(?: for)?)\\s+(\\d+)\\s*(?:min|mins|minutes)?$").matches(lower) -> {
+                        val mins = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
+                        "sleep_timer" to mins
+                    }
+                    Regex("^(?:skip ahead|skip forward|fast forward)\\s+(\\d+)\\s*(?:s|sec|secs|seconds)?$").matches(lower) -> {
+                        val secs = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
+                        "seek_relative" to secs
+                    }
+                    Regex("^(?:rewind|go back|skip back)\\s+(\\d+)\\s*(?:s|sec|secs|seconds)?$").matches(lower) -> {
+                        val secs = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
+                        "seek_relative" to "-$secs"
+                    }
                     lower in setOf("play my favorites", "play favorites", "play liked songs") ->
                         "play_favorites" to ""
+                    lower in setOf("play offline", "play offline songs", "play downloaded songs") ->
+                        "play_offline" to ""
+                    lower in setOf("play my most played", "play most played", "most played songs") ->
+                        "play_most_played" to ""
                     lower in setOf("play shared queue", "play ldr queue", "open shared queue") ->
                         "play_shared_queue" to ""
+                    lower in setOf("add this to shared queue", "add to shared queue", "add to ldr queue") ->
+                        "shared_queue_add" to ""
+                    lower in setOf("shared queue status", "whats on the shared queue", "whats my partner listening to", "ldr status") ->
+                        "shared_queue_status" to ""
+                    lower in setOf("download this song", "save this song offline", "download current song") ->
+                        "download" to ""
+                    lower in setOf("list playlists", "my playlists", "show playlists") ->
+                        "list_playlists" to ""
+                    lower in setOf("music history", "what did i play earlier", "recent songs") ->
+                        "history" to "8"
+                    lower.startsWith("play playlist ") && lower.length > 14 ->
+                        "play_playlist" to clean.substringAfter("playlist ").trim()
+                    lower.startsWith("play my ") && lower.endsWith(" playlist") ->
+                        "play_playlist" to lower.removePrefix("play my ").removeSuffix(" playlist").trim()
+                    lower.startsWith("play my ") && lower.endsWith(" mix") ->
+                        "play_custom_mix" to lower.removePrefix("play my ").removeSuffix(" mix").trim()
+                    lower.startsWith("play mix ") && lower.length > 9 ->
+                        "play_custom_mix" to clean.substringAfter("mix ").trim()
+                    lower.startsWith("start ") && lower.endsWith(" radio") ->
+                        "artist_radio" to lower.removePrefix("start ").removeSuffix(" radio").trim()
+                    lower.startsWith("add this to ") && lower.endsWith(" playlist") ->
+                        "add_to_playlist" to lower.removePrefix("add this to ").removeSuffix(" playlist").trim()
                     lower.startsWith("queue ") && lower.length > 7 ->
                         "queue" to clean.substringAfter(" ").trim()
                     lower.startsWith("play ") && lower.length > 6 &&

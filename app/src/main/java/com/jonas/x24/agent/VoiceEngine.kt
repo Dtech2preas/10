@@ -55,6 +55,45 @@ class VoiceEngine(private val context: Context) {
 
     @Volatile
     private var pendingOnDone: (() -> Unit)? = null
+    private var audioFocusRequest: android.media.AudioFocusRequest? = null
+    private val audioManager: android.media.AudioManager? =
+        context.applicationContext.getSystemService(android.media.AudioManager::class.java)
+
+    private fun requestDuckFocus() {
+        try {
+            val am = audioManager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonDuckFocus() {
+        try {
+            val am = audioManager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     init {
         androidTts = TextToSpeech(context.applicationContext) { status ->
@@ -64,12 +103,14 @@ class VoiceEngine(private val context: Context) {
                 androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
+                        abandonDuckFocus()
                         val cb = pendingOnDone
                         pendingOnDone = null
                         if (cb != null) scope.launch { cb() }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        abandonDuckFocus()
                         val cb = pendingOnDone
                         pendingOnDone = null
                         if (cb != null) scope.launch { cb() }
@@ -81,6 +122,7 @@ class VoiceEngine(private val context: Context) {
     }
 
     fun stop() {
+        abandonDuckFocus()
         pendingOnDone = null
         speakJob?.cancel()
         speakJob = null
@@ -371,6 +413,7 @@ class VoiceEngine(private val context: Context) {
             if (chosen != null) engine.voice = chosen
             engine.setSpeechRate(config.speechRate.coerceIn(0.6f, 1.6f))
             engine.setPitch(config.speechPitch.coerceIn(0.6f, 1.5f))
+            requestDuckFocus()
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_sys_tts")
         } catch (e: Exception) {
             DiagnosticLog.err("TTS", "Android TTS speak error", e)
