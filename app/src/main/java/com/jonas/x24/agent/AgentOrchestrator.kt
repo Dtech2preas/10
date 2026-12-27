@@ -111,6 +111,7 @@ class AgentOrchestrator(
                     hitLimit = true
                     break
                 }
+                GoalManager.markProgress(context)
 
                 val statusMsg = "Step $step/$maxSteps — Observing..."
                 listener.onStatus(statusMsg, true)
@@ -141,12 +142,18 @@ class AgentOrchestrator(
                     appMemory.formatForAppPrompt(activePkg)
                 } else ""
 
+                val goalPrompt = GoalManager.formatForPrompt(context)
+                val baseNotes = memory.formatMemoryForPrompt()
+                val mergedNotes = if (goalPrompt.isNotBlank()) {
+                    if (baseNotes.isBlank()) goalPrompt else "$baseNotes\n\n$goalPrompt"
+                } else baseNotes
+
                 val response = client.step(
                     config = stepConfig,
                     history = conversationHistory,
                     screenSummary = screenSummary,
                     deviceSummary = commands.getDeviceStatusSummary(),
-                    memoryNotes = memory.formatMemoryForPrompt(),
+                    memoryNotes = mergedNotes,
                     appLayoutMemory = appLayoutMemory,
                     screenshotBase64 = pendingScreenshot,
                     recentChanges = recentChanges
@@ -223,6 +230,7 @@ class AgentOrchestrator(
 
                     val toolStart = System.currentTimeMillis()
                     val res = tools.execute(call)
+                    GoalManager.markProgress(context)
                     val toolMs = System.currentTimeMillis() - toolStart
                     DiagnosticLog.log(
                         if (call.name.contains("termux")) "TERMUX" else "TOOL",

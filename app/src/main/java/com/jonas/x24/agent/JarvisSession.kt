@@ -118,8 +118,34 @@ object JarvisSession : AgentListener {
             }
             val (apps, ctrls) = appMemory.getStats()
             DiagnosticLog.log("SYS", "Session ready | learned=$apps apps/$ctrls buttons | notes=${memory.getMemoryNotes().size}")
+            startGoalWatchdog(appCtx)
             initialized = true
         }
+    }
+
+    private val goalHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var goalWatchdogStarted = false
+
+    private fun startGoalWatchdog(appCtx: Context) {
+        if (goalWatchdogStarted) return
+        goalWatchdogStarted = true
+        val tick = object : Runnable {
+            override fun run() {
+                try {
+                    if (GoalManager.shouldNudge(appCtx, isRunning)) {
+                        val g = GoalManager.recordNudge(appCtx)
+                        DiagnosticLog.log(
+                            "GOAL",
+                            "Idle ${g.idleTimeoutSecs}s -> auto-waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})"
+                        )
+                        submitUserPrompt(g.nudgeText)
+                    }
+                } catch (_: Exception) {
+                }
+                goalHandler.postDelayed(this, 10_000L)
+            }
+        }
+        goalHandler.postDelayed(tick, 10_000L)
     }
 
     fun addUiListener(listener: AgentListener) {
@@ -148,6 +174,7 @@ object JarvisSession : AgentListener {
 
         lastInteractionAt = System.currentTimeMillis()
         com.jonas.x24.services.x24AccessibilityService.touchActivity()
+        appContextRef?.let { GoalManager.markProgress(it) }
         voice.stop()
 
         // Fast zero-token local voice shortcuts (<50ms, $0) when no screenshot is attached

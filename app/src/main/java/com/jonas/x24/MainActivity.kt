@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var btnMic: MaterialButton
     private lateinit var chipScreen: Chip
     private lateinit var chipRealtime: Chip
+    private lateinit var chipGoal: Chip
     private lateinit var chipScreenshot: Chip
     private lateinit var chipVoice: Chip
     private lateinit var chipBubble: Chip
@@ -79,6 +80,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         btnMic = findViewById(R.id.btnMic)
         chipScreen = findViewById(R.id.chipScreen)
         chipRealtime = findViewById(R.id.chipRealtime)
+        chipGoal = findViewById(R.id.chipGoal)
         chipScreenshot = findViewById(R.id.chipScreenshot)
         chipVoice = findViewById(R.id.chipVoice)
         chipBubble = findViewById(R.id.chipBubble)
@@ -185,6 +187,60 @@ class MainActivity : AppCompatActivity(), AgentListener {
                 if (checked) "Real-Time screen watch ON (fast 250ms scan, higher battery)" else "Real-Time screen watch OFF (battery-saving)",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+        chipGoal.setOnClickListener {
+            val active = com.jonas.x24.agent.GoalManager.load(this)
+            if (active.active) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Active Goal")
+                    .setMessage(com.jonas.x24.agent.GoalManager.formatStatus(this))
+                    .setPositiveButton("Continue Now") { _, _ ->
+                        JarvisSession.submitUserPrompt(active.nudgeText)
+                        syncChips()
+                    }
+                    .setNeutralButton("Mark Finished") { _, _ ->
+                        val msg = com.jonas.x24.agent.GoalManager.completeGoal(this)
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        syncChips()
+                    }
+                    .setNegativeButton("Cancel Goal") { _, _ ->
+                        val msg = com.jonas.x24.agent.GoalManager.cancelGoal(this)
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        syncChips()
+                    }
+                    .setOnDismissListener { syncChips() }
+                    .show()
+            } else {
+                val layout = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(48, 24, 48, 8)
+                }
+                val etTitle = EditText(this).apply {
+                    hint = "Goal (e.g. Win this Chess game)"
+                    setText("")
+                }
+                val etIdle = EditText(this).apply {
+                    hint = "Auto-continue after idle seconds (default 30)"
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setText("30")
+                }
+                layout.addView(etTitle)
+                layout.addView(etIdle)
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Start Continuous Goal")
+                    .setMessage("Jarvis will stay on this task and automatically send \"continue\" whenever idle until marked finished.")
+                    .setView(layout)
+                    .setPositiveButton("Start") { _, _ ->
+                        val title = etTitle.text.toString().trim().ifEmpty { "Keep going until finished" }
+                        val secs = etIdle.text.toString().trim().toIntOrNull() ?: 30
+                        com.jonas.x24.agent.GoalManager.startGoal(this, title, secs, "continue")
+                        JarvisSession.submitUserPrompt("goal: $title")
+                        syncChips()
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> syncChips() }
+                    .setOnCancelListener { syncChips() }
+                    .show()
+            }
         }
         chipVoice.setOnCheckedChangeListener { _, checked ->
             if (syncingChips) return@setOnCheckedChangeListener
@@ -341,6 +397,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
         syncingChips = true
         chipScreen.isChecked = cfg.autoReadScreen
         chipRealtime.isChecked = cfg.realtimeMode
+        chipGoal.isChecked = com.jonas.x24.agent.GoalManager.load(this).active
         chipVoice.isChecked = cfg.voiceOut
         chipBubble.isChecked = JarvisOverlayService.isActive
         chipLive.isChecked = liveClient?.isActive() == true

@@ -454,6 +454,32 @@ class ToolRegistry(
                 ToolResult(call.id, call.name, ok, msg)
             }
 
+            // --- Continuous Goal Engine (auto-sends "continue" when idle until finished) ---
+            "start_goal" -> {
+                val title = call.getString("title").ifBlank { call.getString("goal") }
+                val idleSecs = call.getInt("idle_seconds", 30).coerceIn(10, 600)
+                val nudge = call.getString("nudge_text", "continue").ifBlank { "continue" }
+                val state = GoalManager.startGoal(context, title, idleSecs, nudge)
+                ToolResult(
+                    call.id,
+                    call.name,
+                    true,
+                    "Goal active: \"${state.title}\" (will auto-send \"${state.nudgeText}\" after ${state.idleTimeoutSecs}s idle until complete_goal is called)."
+                )
+            }
+
+            "get_goal_status" -> ToolResult(call.id, call.name, true, GoalManager.formatStatus(context))
+
+            "complete_goal" -> {
+                val msg = GoalManager.completeGoal(context, call.getString("summary"))
+                ToolResult(call.id, call.name, true, msg)
+            }
+
+            "cancel_goal" -> {
+                val msg = GoalManager.cancelGoal(context)
+                ToolResult(call.id, call.name, true, msg)
+            }
+
             // --- Hardware & System ---
             "set_flashlight" -> {
                 val (ok, msg) = commands.setFlashlight(call.getBoolean("on", true))

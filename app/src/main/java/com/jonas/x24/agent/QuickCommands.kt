@@ -35,6 +35,19 @@ object QuickCommands {
             return "Stopped."
         }
 
+        // Continuous Goal shortcuts ($0, instant)
+        when (norm) {
+            "goal status", "whats my goal", "what is my goal", "check goal" -> {
+                return GoalManager.formatStatus(context)
+            }
+            "stop goal", "cancel goal", "clear goal", "end goal" -> {
+                return GoalManager.cancelGoal(context)
+            }
+            "finish goal", "goal done", "goal complete", "complete goal" -> {
+                return GoalManager.completeGoal(context)
+            }
+        }
+
         // Media controls
         when (norm) {
             "pause", "pause music", "stop music" -> {

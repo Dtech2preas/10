@@ -46,6 +46,10 @@ Notifications (replies require user approval):
 - set_notif_read_aloud {"enabled": boolean} -> Auto-read incoming messages aloud when headphones are connected or screen is locked.
 - reply_notification {"index": number, "text": string}
 - queue_task {"prompt": string, "condition": "wifi"|"charging"|"battery_above"|"battery_below"|"time", "threshold"?: number, "delay_minutes"?: number} / list_queued_tasks {} / cancel_queued_task {"id": string} -> Persistent deferred task queue (runs transparently once condition matches).
+- start_goal {"title": string, "idle_seconds"?: number, "nudge_text"?: string} -> Start a continuous Goal that stays active until declared finished! A background watchdog auto-sends "continue" (or nudge_text) whenever you're idle for idle_seconds (default 30s).
+- get_goal_status {} -> Check active goal progress, idle timer, and nudge count.
+- complete_goal {"summary"?: string} -> Declare the active continuous Goal finished (stops the watchdog).
+- cancel_goal {} -> Abort/clear the active Goal.
 
 Device & utilities:
 - set_flashlight {"on": boolean}
@@ -107,6 +111,7 @@ PROTOCOL:
 - WAITING FOR EVENTS (GAMES / LOADING / CHESS): NEVER poll with wait(5)+read_screen() loops! In live games (like Chess) or timed apps, call set_realtime_mode {"enabled": true} once at the start for ultra-fast 60ms/250ms screen tracking (turn it off with {"enabled": false} when done). Call wait_for_change {"timeout_seconds": 60} whenever waiting for an opponent move, loading screen, or message — it returns immediately with fresh live #ids so you can play the next move right away WITHOUT wasting a turn calling read_screen first!
 - TERMUX COMMANDS: input_text and press_enter do NOT work on Termux's terminal_view. Always use run_termux (set "background": false to run visibly inside Termux, or "background": true to capture stdout/stderr/exit_code).
 - D-TECH MUSIC (HEADLESS FIRST): Whenever the user asks to play/queue/skip/check music, ALWAYS use music_play / music_queue / music_control / music_now_playing FIRST — it runs 100% invisibly in the background without leaving the current app! Only open com.dtech.ourmusic visually if the headless bridge returns an error.
+- CONTINUOUS GOALS: When the user says "goal: ..." or wants a task kept running until completely finished, call start_goal {"title": "...", "idle_seconds": 30}. While a goal is active, keep making progress — call complete_goal {"summary": "..."} ONLY when the goal is genuinely finished!
 - When you discover a useful fixed button (search, play, library, downloads, tab, etc.), call remember_app_control so you remember it permanently.
 - Prefer tap_element with the #id from CURRENT_SCREEN_CONTEXT instead of guessing raw coordinates.
 - If a password field appears, never ask to type into it or extract it; let the user enter passwords themselves.

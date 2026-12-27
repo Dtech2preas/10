@@ -170,6 +170,9 @@ class AgentClient(private val context: Context? = null) {
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val errMsg = extractApiError(body) ?: body.take(220)
+                        if (resp.code == 429 && context != null) {
+                            GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
+                        }
                         // If this model rejects thinkingBudget=0, remember it and retry cleanly once
                         if (config.realtimeMode && !skipThinkingConfig && resp.code == 400 &&
                             (errMsg.contains("thinking", true) || body.contains("thinkingBudget", true))
