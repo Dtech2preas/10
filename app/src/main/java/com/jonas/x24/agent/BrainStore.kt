@@ -209,16 +209,34 @@ class BrainStore private constructor(context: Context) :
 
     private fun seedDefaultAgySessions(db: SQLiteDatabase) {
         val now = System.currentTimeMillis()
-        val cv = ContentValues().apply {
-            put("name", "jarvis")
-            put("command", "agy --conversation=4171104a-786c-48a6-86eb-0bd80e889fef --dangerously-skip-permissions")
-            put("repo_path", "/data/data/com.termux/files/home/10")
-            put("status_json_path", "/data/data/com.termux/files/home/10/.jarvis_status.json")
-            put("description", "Main Jarvis (x24) Android AI assistant project (Dtech2preas/10).")
-            put("auto_update_rule", DEFAULT_AGY_STATUS_RULE)
-            put("updated_at", now)
+        val defaults = listOf(
+            arrayOf(
+                "jarvis",
+                "agy --conversation=4171104a-786c-48a6-86eb-0bd80e889fef --dangerously-skip-permissions",
+                "/data/data/com.termux/files/home/10",
+                "/data/data/com.termux/files/home/10/.jarvis_status.json",
+                "Main Jarvis (x24) Android AI assistant project (Dtech2preas/10)."
+            ),
+            arrayOf(
+                "test",
+                "agy --conversation=c045492e-dc36-4cf4-be01-38873be9162e --dangerously-skip-permissions",
+                "/data/data/com.termux/files/home/agy_test",
+                "/data/data/com.termux/files/home/agy_test/.jarvis_status.json",
+                "Safe sandbox agy session for testing live Jarvis interaction without touching real projects."
+            )
+        )
+        for ((name, cmd, repo, jsonPath, desc) in defaults) {
+            val cv = ContentValues().apply {
+                put("name", name)
+                put("command", cmd)
+                put("repo_path", repo)
+                put("status_json_path", jsonPath)
+                put("description", desc)
+                put("auto_update_rule", DEFAULT_AGY_STATUS_RULE)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("agy_sessions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
         }
-        db.insertWithOnConflict("agy_sessions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     private fun seedDefaultPlaybooks(db: SQLiteDatabase) {

@@ -287,7 +287,7 @@ class AgentOrchestrator(
                     if (res.screenshotBase64 != null) {
                         pendingScreenshot = res.screenshotBase64
                     }
-                    val outLimit = if (call.name == "read_screen" || call.name == "wait_for_change" || call.name == "list_apps") 8000 else 3500
+                    val outLimit = if (call.name in setOf("read_screen", "wait_for_change", "list_apps", "agy_read_output", "agy_status")) 8000 else 3500
                     resultSummary.append("[${call.name} ${if (res.ok) "OK" else "ERROR"}]: ${res.output.take(outLimit)}\n")
                 }
 

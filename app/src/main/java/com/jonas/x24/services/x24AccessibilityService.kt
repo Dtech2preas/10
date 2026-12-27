@@ -1002,6 +1002,43 @@ class x24AccessibilityService : AccessibilityService() {
         return null
     }
 
+    /**
+     * Reads the FULL untruncated tail of Termux's terminal_view canvas (preserves newlines!).
+     * Solves the 90-char UI label cap that blinded Jarvis to agy's full replies.
+     */
+    fun getRawTerminalText(maxChars: Int = 4500): String {
+        fun searchNode(node: AccessibilityNodeInfo?): String? {
+            if (node == null) return null
+            val vid = node.viewIdResourceName.orEmpty()
+            val txt = (node.text?.toString() ?: node.contentDescription?.toString()).orEmpty()
+            if (vid.contains("terminal_view", ignoreCase = true) && txt.isNotBlank()) {
+                return txt
+            }
+            var best: String? = null
+            for (i in 0 until node.childCount) {
+                val res = searchNode(node.getChild(i))
+                if (res != null && (best == null || res.length > best.length)) best = res
+            }
+            return best
+        }
+        return try {
+            val fromActive = searchNode(getTargetRoot())
+            val found = if (!fromActive.isNullOrBlank()) fromActive else {
+                var winBest: String? = null
+                for (win in windows.orEmpty()) {
+                    if (win.root?.packageName?.toString() == "com.termux") {
+                        val r = searchNode(win.root)
+                        if (r != null && (winBest == null || r.length > winBest.length)) winBest = r
+                    }
+                }
+                winBest
+            }
+            found?.trimEnd()?.takeLast(maxChars).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     /** Searches active window AND all interactive windows (e.g. popup Paste menu, IME toolbar). */
     fun clickNodeByTextAnyWindow(targetText: String): Boolean {
         if (clickNodeByText(targetText)) return true

@@ -508,27 +508,59 @@ class ToolRegistry(
                 } else {
                     if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
                         termux.openTermux()
-                        delay(600)
+                        delay(500)
                     }
-                    val snap = access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                    // TRUE REAL-TIME tail watching on FULL untruncated terminal_view (not 90-char UI label!)
+                    val initialRaw = access.getRawTerminalText(4500)
+                    val initialTail = initialRaw.takeLast(1200)
                     if (waitSecs > 0) {
-                        val deadline = System.currentTimeMillis() + (waitSecs * 1000L)
-                        var lastText = snap
+                        val startMs = System.currentTimeMillis()
+                        val deadline = startMs + (waitSecs * 1000L)
+                        var lastRaw = initialRaw
+                        var sawChange = false
                         var stableMs = 0L
+                        val pollMs = 350L
                         while (System.currentTimeMillis() < deadline) {
-                            delay(3000L)
-                            val cur = access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
-                            if (cur == lastText) {
-                                stableMs += 3000L
-                                if (stableMs >= 9000L) break
-                            } else {
+                            delay(pollMs)
+                            val cur = access.getRawTerminalText(4500)
+                            if (cur != lastRaw) {
+                                sawChange = true
                                 stableMs = 0L
-                                lastText = cur
+                                lastRaw = cur
+                            } else {
+                                stableMs += pollMs
+                                // React FAST (~2.4s after agy stops streaming once change occurred,
+                                // or ~4.5s if it was already completely finished & idle!)
+                                if (sawChange && stableMs >= 2450L) break
+                                if (!sawChange && stableMs >= 4500L && lastRaw.isNotBlank()) {
+                                    // Still give extra time if agy shows a spinner/thinking cue
+                                    val tailLow = lastRaw.takeLast(240).lowercase()
+                                    val looksBusy = tailLow.contains("thinking") || tailLow.contains("running") ||
+                                        tailLow.contains("generating") || tailLow.contains("working") ||
+                                        tailLow.contains("⠋") || tailLow.contains("⠙") || tailLow.contains("⠹") ||
+                                        tailLow.contains("⠸") || tailLow.contains("⠼") || tailLow.contains("⠴") ||
+                                        tailLow.contains("⠦") || tailLow.contains("⠧") || tailLow.contains("⠇")
+                                    if (!looksBusy) break
+                                }
                             }
                         }
-                        ToolResult(call.id, call.name, true, "=== LIVE AGY SCREEN ('$name', settled) ===\n${lastText.take(6500)}")
+                        val elapsed = ((System.currentTimeMillis() - startMs) / 1000.0)
+                        val body = if (lastRaw.isNotBlank()) lastRaw else access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                        val newPart = if (sawChange && lastRaw.length > initialTail.length && lastRaw.contains(initialTail.take(180))) {
+                            val idx = lastRaw.lastIndexOf(initialTail.take(180))
+                            lastRaw.substring(idx).takeLast(4500)
+                        } else {
+                            body.takeLast(4500)
+                        }
+                        ToolResult(
+                            call.id,
+                            call.name,
+                            true,
+                            String.format(java.util.Locale.US, "=== LIVE AGY FULL OUTPUT ('%s', %.1fs, changed=%s) ===\n%s\n\n[REACT NOW: Reply to agy via agy_send, ask a follow-up, call complete_goal if done, OR ask the user (expect_reply=true) if human judgment is needed!]", name, elapsed, sawChange, newPart)
+                        )
                     } else {
-                        ToolResult(call.id, call.name, true, "=== LIVE AGY SCREEN ('$name') ===\n${snap.take(6500)}")
+                        val body = if (initialRaw.isNotBlank()) initialRaw else access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                        ToolResult(call.id, call.name, true, "=== LIVE AGY FULL OUTPUT ('$name') ===\n${body.takeLast(4500)}")
                     }
                 }
             }

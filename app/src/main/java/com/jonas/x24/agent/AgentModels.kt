@@ -130,7 +130,12 @@ data class ScreenElement(
         }.joinToString(",")
         val idPart = if (!viewId.isNullOrBlank()) " id=$viewId" else ""
         val flagPart = if (flags.isNotEmpty()) " [$flags]" else ""
-        val safeLabel = if (isPassword) "<masked password>" else label.replace(Regex("\\s+"), " ").trim().take(90)
+        val isTerminal = viewId.contains("terminal_view", ignoreCase = true)
+        val safeLabel = when {
+            isPassword -> "<masked password>"
+            isTerminal -> label.trimEnd().takeLast(3500)
+            else -> label.replace(Regex("\\s+"), " ").trim().take(90)
+        }
         return "#$id $role \"$safeLabel\"$flagPart ($left,$top,$right,$bottom)$idPart"
     }
 }

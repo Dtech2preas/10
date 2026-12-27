@@ -1,16 +1,16 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.3-jarvis (code 29)",
-  "latest_commit": "3df9d73",
+  "version": "3.8.4-jarvis (code 30)",
+  "latest_commit": "4314c60",
   "repo": "Dtech2preas/10",
   "branch": "x24-android-assistant-12186889678422729937",
   "ci_status": "building",
-  "current_goal": "Multi-window Termux/Gboard Enter submission (pressTermuxEnter + clickNodeByTextAnyWindow), ignore IME/Gboard as app switches, honest agy_send verification with retry, and handle termux_type('\\n').",
+  "current_goal": "Full untruncated Termux/agy text reading (removed 90-char cap on terminal_view), true 350ms real-time agy_read_output with 2.4s settle + spinner check + react cue, 8000-char outLimit, and new 'test' sandbox agy session.",
   "next_steps": [
-    "Install Jarvis-v3.8.3-signed.apk",
-    "Test 'tell jarvis ...' / agy_send in plain Termux and verify auto-Enter submits cleanly"
+    "Install Jarvis-v3.8.4-signed.apk",
+    "Test 'run the termux session test' and verify fast full-response reading and live interaction"
   ],
   "known_bugs": [],
-  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.3-signed.apk",
-  "updated_at": "2026-12-27T11:30:00Z"
+  "apk_path": "/storage/emulated/0/Download/Jarvis-v3.8.4-signed.apk",
+  "updated_at": "2026-12-27T12:02:00Z"
 }
