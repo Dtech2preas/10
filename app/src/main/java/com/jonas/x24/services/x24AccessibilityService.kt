@@ -130,7 +130,7 @@ class x24AccessibilityService : AccessibilityService() {
     private val eventCounter = AtomicLong(0L)
     private val changeSignal = Channel<Long>(Channel.CONFLATED)
 
-    private val clockRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?$")
+    private val clockRegex = Regex("^\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?$")
 
     private fun isIgnoredPackage(pkg: String?): Boolean =
         pkg.isNullOrBlank() || pkg == packageName || pkg == "com.android.systemui" || pkg == "unknown"

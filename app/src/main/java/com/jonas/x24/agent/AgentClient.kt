@@ -151,6 +151,9 @@ class AgentClient(private val context: Context? = null) {
         }
 
         val desiredLevel = config.thinkingLevel.trim().lowercase().ifEmpty { "minimal" }
+        val sendThinkingLevel = !skipThinkingConfig && model !in thinkingLevelUnsupportedModels
+        val sendThinkingBudget = !skipThinkingConfig && !sendThinkingLevel && model !in thinkingBudgetUnsupportedModels && desiredLevel == "minimal"
+        val sentThinkingConfig = sendThinkingLevel || sendThinkingBudget
         val payload = JsonObject().apply {
             add("systemInstruction", JsonObject().apply {
                 add("parts", JsonArray().apply {
@@ -162,14 +165,12 @@ class AgentClient(private val context: Context? = null) {
                 if (!isRetry) addProperty("responseMimeType", "application/json")
                 addProperty("temperature", 0.2)
                 addProperty("maxOutputTokens", 8192)
-                if (!skipThinkingConfig) {
-                    if (model !in thinkingLevelUnsupportedModels) {
-                        // Gemini 3+/4 API: lowest level is "minimal"
-                        add("thinkingConfig", JsonObject().apply { addProperty("thinkingLevel", desiredLevel) })
-                    } else if (model !in thinkingBudgetUnsupportedModels && desiredLevel == "minimal") {
-                        // Legacy Gemini 2.5 fallback
-                        add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
-                    }
+                if (sendThinkingLevel) {
+                    // Gemini 3+/4 API: lowest level is "minimal"
+                    add("thinkingConfig", JsonObject().apply { addProperty("thinkingLevel", desiredLevel) })
+                } else if (sendThinkingBudget) {
+                    // Legacy Gemini 2.5 fallback
+                    add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
                 }
             })
         }
@@ -191,16 +192,20 @@ class AgentClient(private val context: Context? = null) {
                         if (resp.code == 429 && context != null) {
                             GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
                         }
-                        if (!skipThinkingConfig && resp.code == 400 &&
-                            (errMsg.contains("thinking", true) || body.contains("thinkingLevel", true) || body.contains("thinkingBudget", true))
-                        ) {
-                            if (model !in thinkingLevelUnsupportedModels) {
+                        val isThinkingError = errMsg.contains("thinking", true) ||
+                            body.contains("thinkingLevel", true) ||
+                            body.contains("thinkingBudget", true) ||
+                            errMsg.contains("invalid argument", true) ||
+                            body.contains("INVALID_ARGUMENT")
+                        if (sentThinkingConfig && resp.code == 400 && isThinkingError) {
+                            if (sendThinkingLevel && desiredLevel == "minimal") {
                                 thinkingLevelUnsupportedModels.add(model)
-                                DiagnosticLog.log("REQ", "Model $model rejected thinkingLevel=$desiredLevel; retrying with legacy thinkingBudget=0")
+                                DiagnosticLog.log("REQ", "Model $model rejected thinkingLevel=$desiredLevel (HTTP 400); retrying with legacy thinkingBudget=0")
                                 return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = false)
                             } else {
+                                thinkingLevelUnsupportedModels.add(model)
                                 thinkingBudgetUnsupportedModels.add(model)
-                                DiagnosticLog.log("REQ", "Model $model rejected thinkingConfig; retrying without it")
+                                DiagnosticLog.log("REQ", "Model $model rejected thinkingConfig (HTTP 400); retrying without it")
                                 return callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, isRetry, skipThinkingConfig = true)
                             }
                         }

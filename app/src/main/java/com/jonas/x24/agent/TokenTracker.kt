@@ -30,7 +30,9 @@ object TokenTracker {
     private fun ratesPerMillion(model: String): Triple<Double, Double, Double> {
         val m = model.lowercase()
         return when {
-            m.contains("helium") -> Triple(1.50, 7.50, 0.075)
+            m.contains("helium") || m.contains("hydrogen") -> Triple(1.50, 7.50, 0.075)
+            m.contains("lite") && m.contains("3.5") -> Triple(0.30, 2.50, 0.03)
+            m.contains("lite") && m.contains("3.1") -> Triple(0.25, 1.50, 0.025)
             m.contains("lite") -> Triple(0.10, 0.40, 0.01)
             m.contains("pro") -> Triple(1.25, 10.00, 0.31)
             m.contains("flash") -> Triple(0.30, 2.50, 0.075)
