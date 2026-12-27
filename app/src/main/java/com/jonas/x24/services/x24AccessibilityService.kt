@@ -179,9 +179,60 @@ class x24AccessibilityService : AccessibilityService() {
         }
     }
 
+    private var lastVolUpDownMs = 0L
+    private var swallowNextVolUpRelease = false
+
+    override fun onKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val gap = now - lastVolUpDownMs
+                if (gap in 40L..420L) {
+                    lastVolUpDownMs = 0L
+                    swallowNextVolUpRelease = true
+                    DiagnosticLog.log("KEY", "Volume-Up double-tap (${gap}ms) -> opening Jarvis mic!")
+                    try {
+                        val vib = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+                        } else {
+                            @Suppress("DEPRECATION")
+                            getSystemService(android.os.Vibrator::class.java)
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            vib?.vibrate(android.os.VibrationEffect.createOneShot(45L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            vib?.vibrate(45L)
+                        }
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        JarvisOverlayService.start(this, openAndListen = true)
+                    } catch (e: Exception) {
+                        DiagnosticLog.err("KEY", "Failed to start Jarvis mic on Volume double-tap", e)
+                    }
+                    return true
+                }
+                lastVolUpDownMs = now
+            } else if (event.action == android.view.KeyEvent.ACTION_UP && swallowNextVolUpRelease) {
+                swallowNextVolUpRelease = false
+                return true
+            }
+        }
+        return super.onKeyEvent(event)
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        try {
+            val info = serviceInfo
+            if (info != null) {
+                info.flags = info.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                serviceInfo = info
+            }
+        } catch (_: Exception) {
+        }
         DiagnosticLog.init(this)
         val rt = try {
             com.jonas.x24.agent.LocalMemoryStore(this).loadConfig().realtimeMode
