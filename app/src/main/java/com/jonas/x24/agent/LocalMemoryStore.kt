@@ -42,7 +42,13 @@ class LocalMemoryStore(context: Context) {
             ignoredNotifPackages = prefs.getString(KEY_IGNORED_NOTIF_PKGS, "") ?: "",
             realtimeMode = prefs.getBoolean(KEY_REALTIME_MODE, false),
             readNotifsAloud = prefs.getBoolean(KEY_READ_NOTIFS_ALOUD, false),
-            thinkingLevel = prefs.getString(KEY_THINKING_LEVEL, "minimal")?.takeIf { it.isNotBlank() } ?: "minimal"
+            thinkingLevel = prefs.getString(KEY_THINKING_LEVEL, "minimal")?.takeIf { it.isNotBlank() } ?: "minimal",
+            copilotMode = prefs.getString(KEY_COPILOT_MODE, "subtle")?.takeIf { it.isNotBlank() } ?: "subtle",
+            personalityTone = prefs.getString(KEY_PERSONALITY_TONE, "witty")?.takeIf { it.isNotBlank() } ?: "witty",
+            alarmBackupNumber = prefs.getString(KEY_ALARM_BACKUP_NUMBER, "") ?: "",
+            clipboardWatchEnabled = prefs.getBoolean(KEY_CLIPBOARD_WATCH, true),
+            callAnnounceEnabled = prefs.getBoolean(KEY_CALL_ANNOUNCE, true),
+            breakGuardianEnabled = prefs.getBoolean(KEY_BREAK_GUARDIAN, true)
         )
     }
 
@@ -72,6 +78,12 @@ class LocalMemoryStore(context: Context) {
             .putBoolean(KEY_REALTIME_MODE, config.realtimeMode)
             .putBoolean(KEY_READ_NOTIFS_ALOUD, config.readNotifsAloud)
             .putString(KEY_THINKING_LEVEL, config.thinkingLevel.trim().lowercase().ifEmpty { "minimal" })
+            .putString(KEY_COPILOT_MODE, config.copilotMode.trim().lowercase().ifEmpty { "subtle" })
+            .putString(KEY_PERSONALITY_TONE, config.personalityTone.trim().lowercase().ifEmpty { "witty" })
+            .putString(KEY_ALARM_BACKUP_NUMBER, config.alarmBackupNumber.trim())
+            .putBoolean(KEY_CLIPBOARD_WATCH, config.clipboardWatchEnabled)
+            .putBoolean(KEY_CALL_ANNOUNCE, config.callAnnounceEnabled)
+            .putBoolean(KEY_BREAK_GUARDIAN, config.breakGuardianEnabled)
             .apply()
     }
 
@@ -160,6 +172,12 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_REALTIME_MODE = "realtime_mode"
         private const val KEY_READ_NOTIFS_ALOUD = "read_notifs_aloud"
         private const val KEY_THINKING_LEVEL = "thinking_level"
+        private const val KEY_COPILOT_MODE = "copilot_mode"
+        private const val KEY_PERSONALITY_TONE = "personality_tone"
+        private const val KEY_ALARM_BACKUP_NUMBER = "alarm_backup_number"
+        private const val KEY_CLIPBOARD_WATCH = "clipboard_watch"
+        private const val KEY_CALL_ANNOUNCE = "call_announce"
+        private const val KEY_BREAK_GUARDIAN = "break_guardian"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"

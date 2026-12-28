@@ -177,10 +177,12 @@ class PermissionsActivity : AppCompatActivity() {
         }
 
         addRow(
-            title = "Optional: Phone, SMS & Location",
-            desc = "Only needed for direct calling, SMS sending (always confirmed), and location lookup.",
+            title = "Optional: Phone, Calls, Contacts, SMS & Location",
+            desc = "Needed for caller announcements, voice answer/decline, busy SMS replies, and location lookup.",
             granted = hasPerm(Manifest.permission.CALL_PHONE) &&
                 hasPerm(Manifest.permission.SEND_SMS) &&
+                hasPerm(Manifest.permission.READ_PHONE_STATE) &&
+                hasPerm(Manifest.permission.ANSWER_PHONE_CALLS) &&
                 hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION),
             actionLabel = "Grant"
         ) {
@@ -188,6 +190,9 @@ class PermissionsActivity : AppCompatActivity() {
                 arrayOf(
                     Manifest.permission.CALL_PHONE,
                     Manifest.permission.SEND_SMS,
+                    Manifest.permission.READ_PHONE_STATE,
+                    Manifest.permission.ANSWER_PHONE_CALLS,
+                    Manifest.permission.READ_CONTACTS,
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                     Manifest.permission.ACCESS_FINE_LOCATION
                 )

@@ -1237,6 +1237,46 @@ class ToolRegistry(
                 ToolResult(call.id, call.name, true, "Waited ${secs}s.")
             }
 
+            // --- Iron Man Companion Tools ---
+            "get_phone_vitals" -> ToolResult(call.id, call.name, true, PhoneVitalsMonitor.formatSummary(context))
+
+            "answer_call" -> {
+                val (ok, msg) = CallAssistant.answerCall(context)
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "decline_call" -> {
+                val sms = call.getString("sms_reply")
+                val (ok, msg) = CallAssistant.declineCall(context, sms)
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "acknowledge_alarm" -> ToolResult(call.id, call.name, true, AlarmGuardian.acknowledgeImUp(context))
+
+            "set_copilot_mode" -> {
+                val mode = call.getString("mode", "subtle").lowercase()
+                    .takeIf { it in setOf("off", "subtle", "active") } ?: "subtle"
+                memory.saveConfig(memory.loadConfig().copy(copilotMode = mode))
+                ToolResult(call.id, call.name, true, "Co-Pilot mode set to $mode.")
+            }
+
+            "set_personality" -> {
+                val tone = call.getString("tone", "witty").lowercase()
+                    .takeIf { it in setOf("witty", "warm", "tactical", "short") } ?: "witty"
+                memory.saveConfig(memory.loadConfig().copy(personalityTone = tone))
+                ToolResult(call.id, call.name, true, "Personality tone set to $tone.")
+            }
+
+            "set_alarm_backup" -> {
+                val num = call.getString("number").trim()
+                memory.saveConfig(memory.loadConfig().copy(alarmBackupNumber = num))
+                ToolResult(call.id, call.name, true, if (num.isBlank()) "Cleared alarm backup SMS number." else "Saved alarm backup SMS number.")
+            }
+
+            "check_screen_time" -> ToolResult(call.id, call.name, true, VibeEngine.formatScreenTimeSummary(context))
+
+            "get_vibe_profile" -> ToolResult(call.id, call.name, true, VibeEngine.formatVibeSummary(context))
+
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
     }

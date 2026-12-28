@@ -47,7 +47,13 @@ data class AgentConfig(
     val ignoredNotifPackages: String = "",
     val realtimeMode: Boolean = false,
     val readNotifsAloud: Boolean = false,
-    val thinkingLevel: String = "minimal"
+    val thinkingLevel: String = "minimal",
+    val copilotMode: String = "subtle",
+    val personalityTone: String = "witty",
+    val alarmBackupNumber: String = "",
+    val clipboardWatchEnabled: Boolean = true,
+    val callAnnounceEnabled: Boolean = true,
+    val breakGuardianEnabled: Boolean = true
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

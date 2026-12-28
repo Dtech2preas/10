@@ -1,0 +1,266 @@
+package com.jonas.x24.agent
+
+import android.app.NotificationManager
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import com.jonas.x24.services.x24AccessibilityService
+import java.util.Calendar
+
+/**
+ * Proactive Iron Man Companion Engine:
+ *  - Co-Pilot screen awareness (detects forms, errors, focus/night opportunities)
+ *  - Smart Clipboard Watcher (offers instant action on URLs, phone numbers, emails, code)
+ *  - Auto Headphone Companion (greets when Bluetooth/wired headphones connect)
+ *  - Quiet gating: respects DND, active phone calls, and loud music playback
+ */
+object CompanionEngine {
+
+    private const val PREFS = "jarvis_companion_prefs"
+    private const val KEY_LAST_GLOBAL = "last_copilot_global"
+    private const val KEY_LAST_APP_PREFIX = "last_copilot_app_"
+    private const val KEY_DAY = "copilot_day"
+    private const val KEY_DAY_COUNT = "copilot_day_count"
+    private const val KEY_LAST_HEADSET = "last_headset_prompt"
+    private const val KEY_LAST_NIGHT_OFFER = "last_night_offer"
+
+    private val IGNORED_COPILOT_PKGS = setOf(
+        "com.jonas.x24", "com.termux", "com.miui.home", "com.google.android.apps.nexuslauncher",
+        "com.android.systemui", "com.android.settings", "android", "com.dtech.ourmusic"
+    )
+
+    @Volatile private var lastAppPkg: String = ""
+    @Volatile private var lastAppEnterMs: Long = 0L
+    @Volatile private var lastTickMs: Long = 0L
+    @Volatile private var lastOwnClipboardText: String = ""
+    @Volatile private var lastSeenClipText: String = ""
+    @Volatile private var lastSeenClipAt: Long = 0L
+    @Volatile var lastCopilotPkg: String = ""
+        private set
+    @Volatile var lastCopilotOfferAt: Long = 0L
+        private set
+    @Volatile var lastClipboardKind: String = ""
+        private set
+    @Volatile var lastClipboardValue: String = ""
+        private set
+
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var headsetReceiver: BroadcastReceiver? = null
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun markOwnClipboardWrite(text: String) {
+        lastOwnClipboardText = text
+    }
+
+    fun isQuietTime(context: Context): Boolean {
+        if (CallAssistant.isRinging || CallAssistant.isInCall) return true
+        if (AlarmGuardian.isRinging()) return true
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return true
+        } catch (_: Exception) {
+        }
+        return false
+    }
+
+    fun isMusicPlayingLoud(context: Context): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            am.isMusicActive && (vol.toFloat() / max) >= 0.55f
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun startWatchers(context: Context, onSpeakHint: (String) -> Unit) {
+        val appCtx = context.applicationContext
+        // 1. Smart Clipboard Watcher
+        if (clipListener == null) {
+            try {
+                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val l = ClipboardManager.OnPrimaryClipChangedListener {
+                    handleClipboardChange(appCtx, cm, onSpeakHint)
+                }
+                cm.addPrimaryClipChangedListener(l)
+                clipListener = l
+            } catch (_: Exception) {
+            }
+        }
+        // 2. Auto Headphone Companion
+        if (headsetReceiver == null) {
+            try {
+                val r = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, intent: Intent) {
+                        val connected = when (intent.action) {
+                            Intent.ACTION_HEADSET_PLUG -> intent.getIntExtra("state", 0) == 1
+                            BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED ->
+                                intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED
+                            else -> false
+                        }
+                        if (!connected) return
+                        val p = prefs(appCtx)
+                        val now = System.currentTimeMillis()
+                        if ((now - p.getLong(KEY_LAST_HEADSET, 0L)) < 10 * 60_000L) return
+                        if (isQuietTime(appCtx) || JarvisSession.isRunning) return
+                        p.edit().putLong(KEY_LAST_HEADSET, now).apply()
+                        DiagnosticLog.log("COMPANION", "Headphones connected -> greeting")
+                        onSpeakHint("Headphones connected — want me to play your favorites or read unread messages?")
+                    }
+                }
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_HEADSET_PLUG)
+                    addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                }
+                appCtx.registerReceiver(r, filter)
+                headsetReceiver = r
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun stopWatchers(context: Context) {
+        val appCtx = context.applicationContext
+        clipListener?.let {
+            try {
+                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.removePrimaryClipChangedListener(it)
+            } catch (_: Exception) {
+            }
+        }
+        clipListener = null
+        headsetReceiver?.let {
+            try { appCtx.unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        headsetReceiver = null
+    }
+
+    private fun handleClipboardChange(context: Context, cm: ClipboardManager, onSpeakHint: (String) -> Unit) {
+        if (!LocalMemoryStore(context).loadConfig().clipboardWatchEnabled) return
+        if (isQuietTime(context) || JarvisSession.isRunning) return
+        val item = cm.primaryClip?.getItemAt(0) ?: return
+        val text = item.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (text.length < 6 || text.length > 4000) return
+        if (text == lastOwnClipboardText) return // Ignore Jarvis's own agy_send / paste writes!
+        val now = System.currentTimeMillis()
+        if (text == lastSeenClipText && (now - lastSeenClipAt) < 15_000L) return
+        lastSeenClipText = text
+        lastSeenClipAt = now
+
+        // Skip likely OTPs / short passwords
+        if (Regex("^\\d{4,8}$").matches(text)) return
+        if (text.contains("STATUS UPDATE RULE:", true)) return
+
+        val (kind, prompt) = when {
+            Regex("^https?://\\S+").matches(text) ->
+                "url" to "Copied a link — say 'open copied link' or 'save copied link'."
+            Regex("^[+]?[\\d\\s()-]{7,18}$").matches(text) && text.count(Char::isDigit) >= 7 ->
+                "phone" to "Copied a phone number — say 'call it' or 'save note'."
+            Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$").matches(text) ->
+                "email" to "Copied an email address — want me to save it?"
+            else -> return
+        }
+        lastClipboardKind = kind
+        lastClipboardValue = text
+        DiagnosticLog.log("COMPANION", "Smart Clipboard detected $kind")
+        onSpeakHint(prompt)
+    }
+
+    /**
+     * Runs on the 30s overlay background heartbeat.
+     * Updates VibeEngine habits, checks Break Guardian, Focus/Night offers, and Co-Pilot screen hints — all $0!
+     */
+    fun tick(context: Context): String? {
+        val cfg = LocalMemoryStore(context).loadConfig()
+        val now = System.currentTimeMillis()
+        val deltaSecs = if (lastTickMs > 0L) ((now - lastTickMs) / 1000L).toInt().coerceIn(0, 120) else 30
+        lastTickMs = now
+
+        val access = x24AccessibilityService.instance
+        val pkg = access?.getCurrentPackageName().orEmpty()
+        val isNewOpen = pkg.isNotBlank() && pkg != lastAppPkg
+        if (isNewOpen) {
+            lastAppPkg = pkg
+            lastAppEnterMs = now
+        }
+        val label = resolveAppLabel(context, pkg)
+        if (pkg.isNotBlank()) {
+            VibeEngine.observeAppTick(context, pkg, label, deltaSecs, isNewOpen)
+        }
+        VibeEngine.maybeRunDailyReflection(context)
+
+        if (!cfg.proactiveEnabled || isQuietTime(context) || JarvisSession.isRunning) return null
+        if (isMusicPlayingLoud(context)) return null
+
+        // 1. Break Guardian
+        if (pkg.isNotBlank() && lastAppEnterMs > 0L) {
+            val contSecs = (now - lastAppEnterMs) / 1000L
+            VibeEngine.checkBreakGuardian(context, pkg, label, contSecs)?.let { return it }
+        }
+
+        // 2. Focus / Night Context Auto-Switcher offer
+        val vitals = PhoneVitalsMonitor.read(context)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val p = prefs(context)
+        if ((hour >= 22 || hour <= 2) && vitals.isCharging && (now - p.getLong(KEY_LAST_NIGHT_OFFER, 0L)) > 4 * 3600_000L) {
+            p.edit().putLong(KEY_LAST_NIGHT_OFFER, now).apply()
+            return "Plugged in for the night — say 'night mode' if you want DND, dim screen, and quiet volume."
+        }
+
+        // 3. Co-Pilot Screen Companion (off / subtle / active)
+        val mode = cfg.copilotMode.lowercase()
+        if (mode == "off" || pkg.isBlank() || pkg in IGNORED_COPILOT_PKGS || pkg.contains("launcher")) return null
+        if (VibeEngine.shouldBackoffApp(context, pkg)) return null
+
+        val globalCooldown = if (mode == "active") 3 * 60_000L else 8 * 60_000L
+        if ((now - p.getLong(KEY_LAST_GLOBAL, 0L)) < globalCooldown) return null
+        if ((now - p.getLong(KEY_LAST_APP_PREFIX + pkg, 0L)) < 20 * 60_000L) return null
+        if (access == null) return null
+
+        val snap = access.captureSnapshotOrDiff(maxNodes = 45, forceFull = true)
+        if (snap.isBlank() || snap.contains("password", ignoreCase = true)) return null
+        val low = snap.lowercase()
+
+        val hint: String? = when {
+            (low.contains("something went wrong") || low.contains("failed to") ||
+                low.contains("stopped working") || low.contains("no internet connection") ||
+                low.contains("try again")) ->
+                "Saw an error on $label — want me to check what went wrong?"
+            (low.contains("input") || low.contains("edittext") || low.contains("enter your")) &&
+                (low.contains("email") || low.contains("address") || low.contains("full name") ||
+                    low.contains("checkout") || low.contains("sign up") || low.contains("submit")) ->
+                "Looks like a form on $label — want help filling it out?"
+            mode == "active" && (pkg.contains("quiz") || pkg.contains("pdf") || pkg.contains("docs")) && isNewOpen ->
+                "Looks like focus time on $label — want 'study mode' on?"
+            else -> null
+        }
+
+        if (hint != null) {
+            p.edit()
+                .putLong(KEY_LAST_GLOBAL, now)
+                .putLong(KEY_LAST_APP_PREFIX + pkg, now)
+                .apply()
+            lastCopilotPkg = pkg
+            lastCopilotOfferAt = now
+            DiagnosticLog.log("COPILOT", "Triggered ($mode) on $pkg: $hint")
+        }
+        return hint
+    }
+
+    private fun resolveAppLabel(context: Context, pkg: String): String {
+        if (pkg.isBlank()) return ""
+        return try {
+            val ai = context.packageManager.getApplicationInfo(pkg, 0)
+            context.packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            pkg.substringAfterLast('.')
+        }
+    }
+}

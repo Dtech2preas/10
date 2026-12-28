@@ -106,6 +106,17 @@ class JarvisOverlayService : Service(), AgentListener {
                         JarvisSession.submitUserPrompt(next.prompt)
                     }
                 }
+
+                // 4. Companion Engine heartbeat (Vibe habits, Break Guardian, Focus/Night, Co-Pilot)
+                val compHint = com.jonas.x24.agent.CompanionEngine.tick(this@JarvisOverlayService)
+                if (!compHint.isNullOrBlank()) {
+                    pendingNudgeText = compHint
+                    setOrbState("!", "#F59E0B")
+                    DiagnosticLog.log("COMPANION", "Hint: $compHint")
+                    if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
+                        JarvisSession.voice.speak(compHint, JarvisSession.memory.loadConfig())
+                    }
+                }
             } catch (_: Exception) {
             }
             handler.postDelayed(this, 30_000L)
@@ -128,6 +139,9 @@ class JarvisOverlayService : Service(), AgentListener {
                         setOrbState("!", "#F59E0B")
                         DiagnosticLog.log("OVERLAY", "Proactive nudge queued: $nudge")
                         Toast.makeText(this@JarvisOverlayService, "Jarvis: $nudge", Toast.LENGTH_LONG).show()
+                        if (JarvisSession.memory.loadConfig().voiceOut) {
+                            JarvisSession.voice.speak(nudge, JarvisSession.memory.loadConfig())
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -196,6 +210,15 @@ class JarvisOverlayService : Service(), AgentListener {
         }
         handler.postDelayed(nudgeCheckRunnable, 2 * 60 * 1000L)
         handler.postDelayed(watchdogRunnable, 30_000L)
+        com.jonas.x24.agent.CompanionEngine.startWatchers(this) { hint ->
+            handler.post {
+                pendingNudgeText = hint
+                setOrbState("!", "#F59E0B")
+                if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
+                    JarvisSession.voice.speak(hint, JarvisSession.memory.loadConfig())
+                }
+            }
+        }
         DiagnosticLog.log("OVERLAY", "Floating bubble started (bubble-only mode)")
     }
 
@@ -228,6 +251,7 @@ class JarvisOverlayService : Service(), AgentListener {
         handler.removeCallbacks(nudgeCheckRunnable)
         handler.removeCallbacks(watchdogRunnable)
         handler.removeCallbacks(autoDimRunnable)
+        com.jonas.x24.agent.CompanionEngine.stopWatchers(this)
         shakeDetector?.stop()
         JarvisSession.onOverlayAutoListenRequested = null
         JarvisSession.removeUiListener(this)

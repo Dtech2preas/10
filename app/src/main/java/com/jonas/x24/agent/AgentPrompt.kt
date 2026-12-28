@@ -89,6 +89,11 @@ Device & utilities:
 - make_call {"number": string} (user approval required)
 - send_sms {"to": string, "message": string} (user approval required)
 - get_device_status {}
+- get_phone_vitals {} -> Battery temp (°C), charge state, health, free storage & RAM.
+- answer_call {} / decline_call {"sms_reply"?: string} -> Native incoming call control + optional busy SMS.
+- acknowledge_alarm {} -> Stop escalating Alarm Guardian wake-up alerts.
+- set_copilot_mode {"mode": "off"|"subtle"|"active"} / set_personality {"tone": "witty"|"warm"|"tactical"|"short"} / set_alarm_backup {"number": string}
+- check_screen_time {} / get_vibe_profile {} -> Tracked app habits & learned user vibe.
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
 - brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.

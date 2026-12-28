@@ -45,6 +45,8 @@ class SettingsActivity : AppCompatActivity() {
     private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
     private var selectedAndroidVoice: String = ""
     private var selectedThinkingLevel: String = "minimal"
+    private var selectedPersonality: String = "witty"
+    private var selectedCopilotMode: String = "subtle"
 
     private val importBackupLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -69,6 +71,8 @@ class SettingsActivity : AppCompatActivity() {
         selectedGeminiVoice = cfg.ttsVoice
         selectedAndroidVoice = cfg.androidVoiceName
         selectedThinkingLevel = cfg.thinkingLevel
+        selectedPersonality = cfg.personalityTone
+        selectedCopilotMode = cfg.copilotMode
 
         val cgProvider = findViewById<ChipGroup>(R.id.cgProvider)
         val chipGemini = findViewById<Chip>(R.id.chipGemini)
@@ -109,6 +113,19 @@ class SettingsActivity : AppCompatActivity() {
         val swProactive = findViewById<MaterialSwitch>(R.id.swProactive)
         val swShake = findViewById<MaterialSwitch>(R.id.swShake)
         val swReadNotifsAloud = findViewById<MaterialSwitch>(R.id.swReadNotifsAloud)
+        val cgPersonality = findViewById<ChipGroup>(R.id.cgPersonality)
+        val chipToneWitty = findViewById<Chip>(R.id.chipToneWitty)
+        val chipToneWarm = findViewById<Chip>(R.id.chipToneWarm)
+        val chipToneTactical = findViewById<Chip>(R.id.chipToneTactical)
+        val chipToneShort = findViewById<Chip>(R.id.chipToneShort)
+        val cgCopilot = findViewById<ChipGroup>(R.id.cgCopilot)
+        val chipCopilotOff = findViewById<Chip>(R.id.chipCopilotOff)
+        val chipCopilotSubtle = findViewById<Chip>(R.id.chipCopilotSubtle)
+        val chipCopilotActive = findViewById<Chip>(R.id.chipCopilotActive)
+        val swCallAnnounce = findViewById<MaterialSwitch>(R.id.swCallAnnounce)
+        val swClipboardWatch = findViewById<MaterialSwitch>(R.id.swClipboardWatch)
+        val swBreakGuardian = findViewById<MaterialSwitch>(R.id.swBreakGuardian)
+        val etAlarmBackup = findViewById<TextInputEditText>(R.id.etAlarmBackup)
         val etIgnoredNotifs = findViewById<TextInputEditText>(R.id.etIgnoredNotifs)
         val tvPauseLabel = findViewById<TextView>(R.id.tvPauseLabel)
         val sbPauseTimeout = findViewById<SeekBar>(R.id.sbPauseTimeout)
@@ -152,6 +169,36 @@ class SettingsActivity : AppCompatActivity() {
         swProactive.isChecked = cfg.proactiveEnabled
         swShake.isChecked = cfg.shakeEnabled
         swReadNotifsAloud.isChecked = cfg.readNotifsAloud
+        swCallAnnounce.isChecked = cfg.callAnnounceEnabled
+        swClipboardWatch.isChecked = cfg.clipboardWatchEnabled
+        swBreakGuardian.isChecked = cfg.breakGuardianEnabled
+        etAlarmBackup.setText(cfg.alarmBackupNumber)
+        when (selectedPersonality.lowercase()) {
+            "warm" -> chipToneWarm.isChecked = true
+            "tactical" -> chipToneTactical.isChecked = true
+            "short" -> chipToneShort.isChecked = true
+            else -> chipToneWitty.isChecked = true
+        }
+        cgPersonality.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedPersonality = when (checkedIds.firstOrNull()) {
+                R.id.chipToneWarm -> "warm"
+                R.id.chipToneTactical -> "tactical"
+                R.id.chipToneShort -> "short"
+                else -> "witty"
+            }
+        }
+        when (selectedCopilotMode.lowercase()) {
+            "off" -> chipCopilotOff.isChecked = true
+            "active" -> chipCopilotActive.isChecked = true
+            else -> chipCopilotSubtle.isChecked = true
+        }
+        cgCopilot.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedCopilotMode = when (checkedIds.firstOrNull()) {
+                R.id.chipCopilotOff -> "off"
+                R.id.chipCopilotActive -> "active"
+                else -> "subtle"
+            }
+        }
         etIgnoredNotifs.setText(cfg.ignoredNotifPackages)
         etTtsModel.setText(cfg.ttsModel)
 
@@ -257,7 +304,13 @@ class SettingsActivity : AppCompatActivity() {
             ignoredNotifPackages = etIgnoredNotifs.text?.toString().orEmpty(),
             realtimeMode = cfg.realtimeMode,
             readNotifsAloud = swReadNotifsAloud.isChecked,
-            thinkingLevel = selectedThinkingLevel
+            thinkingLevel = selectedThinkingLevel,
+            copilotMode = selectedCopilotMode,
+            personalityTone = selectedPersonality,
+            alarmBackupNumber = etAlarmBackup.text?.toString().orEmpty(),
+            clipboardWatchEnabled = swClipboardWatch.isChecked,
+            callAnnounceEnabled = swCallAnnounce.isChecked,
+            breakGuardianEnabled = swBreakGuardian.isChecked
         )
 
         btnTestVoice.setOnClickListener {

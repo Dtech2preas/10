@@ -67,6 +67,12 @@ class AgentOrchestrator(
         val hasShot = attachScreenshot || !preloadedScreenshotBase64.isNullOrBlank()
         listener.onAddItem(TimelineItem.UserMessage(msgId, userText, hasShot))
         DiagnosticLog.log("USER", "$userText${if (hasShot) " [image]" else ""}")
+        VibeEngine.observeUserMessage(context, userText)
+        if (CompanionEngine.lastCopilotPkg.isNotEmpty() && (System.currentTimeMillis() - CompanionEngine.lastCopilotOfferAt) < 90_000L) {
+            val lowU = userText.lowercase()
+            val engaged = !(lowU in setOf("no", "nope", "nah", "ignore", "shut up", "stop", "nevermind"))
+            VibeEngine.recordCopilotFeedback(context, CompanionEngine.lastCopilotPkg, engaged)
+        }
 
         // Append user message to short-term conversation
         conversationHistory.add(JsonObject().apply {
@@ -154,10 +160,16 @@ class AgentOrchestrator(
                 } else {
                     "CONFIRM_MODE=ASK (confirm sensitive actions before running)."
                 }
+                val toneLine = when (stepConfig.personalityTone.lowercase()) {
+                    "warm" -> "PERSONALITY=WARM (friendly, encouraging, relaxed companion tone)."
+                    "tactical" -> "PERSONALITY=TACTICAL (crisp, composed, mission-focused like Iron Man's Jarvis)."
+                    "short" -> "PERSONALITY=SHORT (ultra-brief, minimum words, direct)."
+                    else -> "PERSONALITY=WITTY (sharp, lightly playful, confident Iron Man Jarvis vibe — brief, never cringey)."
+                }
                 val brain = BrainStore.get(context)
                 brain.migrateLegacyNotesIfNeeded(memory)
                 val brainContext = brain.buildContextForTurn(activePkg, userText)
-                val mergedNotes = listOf(confirmModeLine, agyModePrompt, brainContext, goalPrompt)
+                val mergedNotes = listOf(confirmModeLine, toneLine, agyModePrompt, brainContext, goalPrompt)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
 

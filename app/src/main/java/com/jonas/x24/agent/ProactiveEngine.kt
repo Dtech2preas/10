@@ -50,9 +50,16 @@ class ProactiveEngine(
         } catch (_: Exception) { 0 }
 
         val fallback = buildLocalGreeting(partOfDay, battery, notifCount)
+        // Instant $0 local greeting on app open (avoids 2-5s startup LLM latency!)
+        if (!force) return fallback
         if (!cfg.isConfigured()) return fallback
 
         return try {
+            val brainNote = try {
+                BrainStore.get(context).buildContextForTurn("", "greeting")
+            } catch (_: Exception) {
+                ""
+            }
             val prompt = JsonArray().apply {
                 add(JsonObject().apply {
                     addProperty(
@@ -70,7 +77,7 @@ class ProactiveEngine(
                 history = prompt,
                 screenSummary = "(proactive greeting — no screen needed)",
                 deviceSummary = commands.getDeviceStatusSummary(),
-                memoryNotes = memory.formatMemoryForPrompt(),
+                memoryNotes = listOf(memory.formatMemoryForPrompt(), brainNote).filter { it.isNotBlank() }.joinToString("\n\n"),
                 appLayoutMemory = "",
                 screenshotBase64 = null
             )
@@ -82,24 +89,29 @@ class ProactiveEngine(
 
     /**
      * Lightweight, zero-API-cost check-in run by the floating bubble timer.
-     * Returns a short message only when something genuinely interesting happens.
+     * Combines PhoneVitalsMonitor (thermal/charge/storage), Unfinished Loops, and notifications.
      */
     fun checkBackgroundNudge(): String? {
         val cfg = memory.loadConfig()
         if (!cfg.proactiveEnabled) return null
         val now = System.currentTimeMillis()
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        val charging = bm?.isCharging ?: false
 
-        // Low battery heads-up (once per 45 min)
-        if (pct in 1..15 && !charging && (now - lastLowBatteryNudgeAt) > 45 * 60 * 1000L) {
-            lastLowBatteryNudgeAt = now
-            return "Heads up — battery's at $pct%. Want me to dim the screen or plug in soon?"
+        // 1. Phone Vitals & Thermal Awareness (urgent alerts bypass quiet mode!)
+        PhoneVitalsMonitor.checkAlert(context)?.let { (msg, urgent) ->
+            if (urgent || (!CompanionEngine.isQuietTime(context) && !CompanionEngine.isMusicPlayingLoud(context))) {
+                return msg
+            }
         }
 
-        // Unread notification check-in (once per 35 min, only if idle > 10 min)
+        if (CompanionEngine.isQuietTime(context) || CompanionEngine.isMusicPlayingLoud(context)) return null
+
+        // 2. Unfinished quick-note loop check-in (idle > 8 min)
         val idleMs = now - JarvisSession.lastInteractionAt
+        if (idleMs > 8 * 60_000L) {
+            VibeEngine.checkUnfinishedLoop(context)?.let { return it }
+        }
+
+        // 3. Unread notification check-in (once per 35 min, only if idle > 10 min)
         val unread = try {
             x24NotificationService.instance?.getActiveEntries(cfg.ignoredNotifPackages)?.size ?: 0
         } catch (_: Exception) { 0 }
@@ -123,7 +135,9 @@ class ProactiveEngine(
             "evening" -> "Good evening! What are we tackling tonight?"
             else -> "Still up? I'm here if you need anything."
         }
+        val vitals = PhoneVitalsMonitor.read(context)
         val extra = when {
+            vitals.tempCelsius >= 40f -> String.format(java.util.Locale.US, " Heads up, phone's warm at %.1f°C.", vitals.tempCelsius)
             notifCount > 0 -> " You have $notifCount unread notification${if (notifCount == 1) "" else "s"}."
             battery in 1..20 -> " Also, battery's at $battery%."
             else -> ""

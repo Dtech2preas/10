@@ -117,10 +117,27 @@ class x24NotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
-        if (sbn == null || sbn.isOngoing || sbn.packageName == packageName) return
-        val extras = sbn.notification.extras
+        if (sbn == null || sbn.packageName == packageName) return
+        val notif = sbn.notification
+        val extras = notif.extras
         val title = extras.getString(Notification.EXTRA_TITLE)?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+
+        // Escalating Alarm Guardian hook (runs even for ongoing alarm notifications!)
+        try {
+            val isAlarmCat = notif.category == Notification.CATEGORY_ALARM
+            val pkgLow = sbn.packageName.lowercase()
+            val tLow = "$title $text".lowercase()
+            val looksAlarm = isAlarmCat ||
+                ((pkgLow.contains("clock") || pkgLow.contains("alarm") || pkgLow.contains("deskclock")) &&
+                    (tLow.contains("alarm") || tLow.contains("snooze") || tLow.contains("dismiss")))
+            if (looksAlarm) {
+                com.jonas.x24.agent.AlarmGuardian.onAlarmPosted(this, sbn.key, title.ifBlank { "Alarm" })
+            }
+        } catch (_: Exception) {
+        }
+
+        if (sbn.isOngoing) return
         if (title.isNotEmpty() || text.isNotEmpty()) {
             val formatted = "$title: $text".take(200)
             recentNotifications.remove(formatted)
@@ -159,6 +176,16 @@ class x24NotificationService : NotificationListenerService() {
                         }
                     }
                 }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        super.onNotificationRemoved(sbn)
+        if (sbn != null) {
+            try {
+                com.jonas.x24.agent.AlarmGuardian.onAlarmRemoved(sbn.key)
             } catch (_: Exception) {
             }
         }

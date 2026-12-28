@@ -350,6 +350,7 @@ class CommandManager(private val context: Context) {
     }
 
     fun clipboardSet(text: String): Pair<Boolean, String> {
+        com.jonas.x24.agent.CompanionEngine.markOwnClipboardWrite(text)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Jarvis", text))
         return true to "Copied ${text.length} characters to clipboard."

@@ -26,6 +26,9 @@
     <!-- Communication (always confirmed before execution) -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Calendar & on-demand location -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -195,6 +198,15 @@
         <receiver
             android:name=".agent.ReminderReceiver"
             android:exported="false" />
+
+        <!-- Detects incoming phone calls for caller announce / voice answer / decline -->
+        <receiver
+            android:name=".agent.CallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>
 
         <!-- Home-screen widget -->
         <receiver

@@ -39,6 +39,17 @@ data class BrainLesson(
     val updatedAt: Long
 )
 
+data class AppHabit(
+    val packageName: String,
+    val appLabel: String,
+    val opensCount: Int,
+    val totalSecs: Int,
+    val peakHour: Int,
+    val copilotEngaged: Int,
+    val copilotIgnored: Int,
+    val lastSeen: Long
+)
+
 data class AgySession(
     val id: Long,
     val name: String,
@@ -141,6 +152,7 @@ class BrainStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        ensureVibeTables(db)
         seedDefaultPlaybooks(db)
         seedDefaultAgySessions(db)
         seedDefaultFastCommands(db)
@@ -177,9 +189,111 @@ class BrainStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+        ensureVibeTables(db)
         seedDefaultPlaybooks(db)
         seedDefaultAgySessions(db)
         seedDefaultFastCommands(db)
+    }
+
+    private fun ensureVibeTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS vibe_profile (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS app_habits (
+                package_name TEXT PRIMARY KEY,
+                app_label TEXT NOT NULL,
+                opens_count INTEGER NOT NULL,
+                total_secs INTEGER NOT NULL,
+                peak_hour INTEGER NOT NULL,
+                copilot_engaged INTEGER NOT NULL,
+                copilot_ignored INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    fun updateFactTags(id: Long, newTags: String): Boolean {
+        val cv = ContentValues().apply {
+            put("tags", newTags.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("facts", cv, "id = ?", arrayOf(id.toString())) > 0
+    }
+
+    fun setVibeValue(key: String, value: String, confidence: Float) {
+        val cv = ContentValues().apply {
+            put("key", key.trim())
+            put("value", value.trim())
+            put("confidence", confidence.coerceIn(0f, 1f))
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("vibe_profile", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getVibeProfileMap(): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        readableDatabase.rawQuery("SELECT key, value FROM vibe_profile ORDER BY key", null).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = c.getString(1)
+        }
+        return out
+    }
+
+    fun recordAppHabit(pkg: String, label: String, deltaSecs: Int, isNewOpen: Boolean, hour: Int) {
+        val existing = getAppHabit(pkg)
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("package_name", pkg)
+            put("app_label", label.ifBlank { existing?.appLabel ?: pkg })
+            put("opens_count", (existing?.opensCount ?: 0) + if (isNewOpen) 1 else 0)
+            put("total_secs", (existing?.totalSecs ?: 0) + deltaSecs.coerceAtLeast(0))
+            put("peak_hour", if (isNewOpen || existing == null) hour else existing.peakHour)
+            put("copilot_engaged", existing?.copilotEngaged ?: 0)
+            put("copilot_ignored", existing?.copilotIgnored ?: 0)
+            put("last_seen", now)
+        }
+        writableDatabase.insertWithOnConflict("app_habits", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun recordCopilotFeedback(pkg: String, engaged: Boolean) {
+        val existing = getAppHabit(pkg) ?: return
+        val cv = ContentValues().apply {
+            put("copilot_engaged", existing.copilotEngaged + if (engaged) 1 else 0)
+            put("copilot_ignored", existing.copilotIgnored + if (!engaged) 1 else 0)
+        }
+        writableDatabase.update("app_habits", cv, "package_name = ?", arrayOf(pkg))
+    }
+
+    fun getAppHabit(pkg: String): AppHabit? {
+        readableDatabase.rawQuery(
+            "SELECT package_name, app_label, opens_count, total_secs, peak_hour, copilot_engaged, copilot_ignored, last_seen FROM app_habits WHERE package_name = ?",
+            arrayOf(pkg)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return AppHabit(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), c.getLong(7))
+        }
+    }
+
+    fun listTopAppHabits(limit: Int = 5): List<AppHabit> {
+        val out = mutableListOf<AppHabit>()
+        readableDatabase.rawQuery(
+            "SELECT package_name, app_label, opens_count, total_secs, peak_hour, copilot_engaged, copilot_ignored, last_seen FROM app_habits ORDER BY total_secs DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(AppHabit(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), c.getLong(7)))
+            }
+        }
+        return out
     }
 
     private fun seedDefaultFastCommands(db: SQLiteDatabase) {
@@ -700,6 +814,14 @@ class BrainStore private constructor(context: Context) :
             fastCmds.forEach { fc ->
                 sb.append("• ${fc.command} (${fc.title}): ${fc.whenToUse}\n")
             }
+        }
+
+        // 7. Compact learned User Vibe & top habit context
+        val vibe = getVibeProfileMap()
+        if (vibe.isNotEmpty()) {
+            sb.append("USER_VIBE: ")
+            sb.append(vibe.entries.joinToString(" | ") { "${it.key}=${it.value}" })
+            sb.append('\n')
         }
 
         return sb.toString().trim()

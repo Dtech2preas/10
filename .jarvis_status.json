@@ -1,14 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.8.7-jarvis",
+  "version": "3.9.0-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Dedicated Active Agy Session Mode with dynamic internal helper prompt & hard enforcement (stops Jarvis chatting to user instead of calling agy_send/agy_read_output), fix STT variants for RUN QA/Q&A/Q and A/open qna, and improve Termux Paste timing.",
+  "current_goal": "Full Iron Man Companion Pack (100% non-root) + all 8 daily-use $0 upgrades: PhoneVitalsMonitor (thermal/battery/storage/RAM), CompanionEngine (Co-Pilot forms/errors, Smart Clipboard, Headphone Companion, Night/Focus offers), AlarmGuardian (escalating wake-up + optional backup SMS), CallAssistant (announce, VIP, voice answer/decline + SMS), VibeEngine (living vibe/habit learning, Break Guardian, Unfinished Loops, daily reflection), Personality Tone slider, and expanded QuickCommands.",
   "next_steps": [
-    "Wait for GitHub Actions signed APK build for v3.8.7 (code 33).",
-    "Download & verify ~/storage/downloads/Jarvis-v3.8.7-signed.apk."
+    "Verify green CI for Jarvis v3.9.0 (code 34). Hold APK download until user asks."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.8.7-signed.apk",
-  "updated_at": "2026-12-27T13:33:00Z"
+  "apk_path": "",
+  "updated_at": "2026-12-28T07:16:00Z"
 }
