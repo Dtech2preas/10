@@ -35,7 +35,7 @@ class LocalMemoryStore(context: Context) {
             ttsVoice = prefs.getString(KEY_TTS_VOICE, DEFAULT_GEMINI_VOICE)?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_VOICE,
             ttsModel = prefs.getString(KEY_TTS_MODEL, DEFAULT_TTS_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_TTS_MODEL,
             androidVoiceName = prefs.getString(KEY_ANDROID_VOICE, "") ?: "",
-            speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.6f, 1.6f),
+            speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.12f).coerceIn(0.6f, 2.0f),
             speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 0.94f).coerceIn(0.6f, 1.5f),
             pauseTimeoutMs = prefs.getLong(KEY_PAUSE_TIMEOUT_MS, 2600L).coerceIn(1200L, 6000L),
             shakeEnabled = prefs.getBoolean(KEY_SHAKE_ENABLED, false),
@@ -70,7 +70,7 @@ class LocalMemoryStore(context: Context) {
             .putString(KEY_TTS_VOICE, config.ttsVoice.trim().ifEmpty { DEFAULT_GEMINI_VOICE })
             .putString(KEY_TTS_MODEL, config.ttsModel.trim().ifEmpty { DEFAULT_TTS_MODEL })
             .putString(KEY_ANDROID_VOICE, config.androidVoiceName.trim())
-            .putFloat(KEY_SPEECH_RATE, config.speechRate.coerceIn(0.6f, 1.6f))
+            .putFloat(KEY_SPEECH_RATE, config.speechRate.coerceIn(0.6f, 2.0f))
             .putFloat(KEY_SPEECH_PITCH, config.speechPitch.coerceIn(0.6f, 1.5f))
             .putLong(KEY_PAUSE_TIMEOUT_MS, config.pauseTimeoutMs.coerceIn(1200L, 6000L))
             .putBoolean(KEY_SHAKE_ENABLED, config.shakeEnabled)

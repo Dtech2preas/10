@@ -209,10 +209,10 @@ class SettingsActivity : AppCompatActivity() {
         sbPauseTimeout.progress = (((cfg.pauseTimeoutMs - 1200L) / 100L).toInt()).coerceIn(0, 40)
         fun currentPauseMs(): Long = 1200L + (sbPauseTimeout.progress * 100L)
 
-        sbSpeechRate.progress = (((cfg.speechRate - 0.6f) / 0.8f) * 80f).toInt().coerceIn(0, 80)
+        sbSpeechRate.progress = (((cfg.speechRate - 0.6f) / 1.4f) * 80f).toInt().coerceIn(0, 80)
         sbSpeechPitch.progress = (((cfg.speechPitch - 0.7f) / 0.6f) * 60f).toInt().coerceIn(0, 60)
 
-        fun currentRate(): Float = 0.6f + (sbSpeechRate.progress / 80f) * 0.8f
+        fun currentRate(): Float = 0.6f + (sbSpeechRate.progress / 80f) * 1.4f
         fun currentPitch(): Float = 0.7f + (sbSpeechPitch.progress / 60f) * 0.6f
 
         fun updateVoiceUi() {

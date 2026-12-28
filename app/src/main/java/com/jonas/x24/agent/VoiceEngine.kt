@@ -46,6 +46,12 @@ class VoiceEngine(private val context: Context) {
 
     private var androidTts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile private var pendingColdStart: Pair<String, AgentConfig>? = null
+    @Volatile private var cachedVoiceKey: String = ""
+    @Volatile private var appliedRate: Float = -1f
+    @Volatile private var appliedPitch: Float = -1f
+    @Volatile private var lastSpeakStartMs: Long = 0L
+    @Volatile private var hasAudioFocus: Boolean = false
 
     @Volatile
     private var activeTrack: AudioTrack? = null
@@ -60,6 +66,7 @@ class VoiceEngine(private val context: Context) {
         context.applicationContext.getSystemService(android.media.AudioManager::class.java)
 
     private fun requestDuckFocus() {
+        if (hasAudioFocus) return
         try {
             val am = audioManager ?: return
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -77,11 +84,14 @@ class VoiceEngine(private val context: Context) {
                 @Suppress("DEPRECATION")
                 am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             }
+            hasAudioFocus = true
         } catch (_: Exception) {
         }
     }
 
     private fun abandonDuckFocus() {
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
         try {
             val am = audioManager ?: return
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -101,7 +111,12 @@ class VoiceEngine(private val context: Context) {
             if (ttsReady) {
                 androidTts?.language = Locale.getDefault()
                 androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+                    override fun onStart(utteranceId: String?) {
+                        val ms = System.currentTimeMillis() - lastSpeakStartMs
+                        if (lastSpeakStartMs > 0L && ms in 0..30_000L) {
+                            DiagnosticLog.log("TTS", "Android TTS first audio in ${ms}ms")
+                        }
+                    }
                     override fun onDone(utteranceId: String?) {
                         abandonDuckFocus()
                         val cb = pendingOnDone
@@ -116,14 +131,21 @@ class VoiceEngine(private val context: Context) {
                         if (cb != null) scope.launch { cb() }
                     }
                 })
+                // Flush cold-start speech queued before TTS finished binding
+                val queued = pendingColdStart
+                pendingColdStart = null
+                if (queued != null) {
+                    scope.launch { speakAndroid(queued.first, queued.second) }
+                }
             }
             DiagnosticLog.log("TTS", "Android TextToSpeech init ready=$ttsReady")
         }
     }
 
-    fun stop() {
-        abandonDuckFocus()
+    fun stop(releaseFocus: Boolean = true) {
+        if (releaseFocus) abandonDuckFocus()
         pendingOnDone = null
+        pendingColdStart = null
         speakJob?.cancel()
         speakJob = null
         val t = activeTrack
@@ -143,7 +165,7 @@ class VoiceEngine(private val context: Context) {
     }
 
     fun shutdown() {
-        stop()
+        stop(releaseFocus = false)
         scope.cancel()
         try {
             androidTts?.shutdown()
@@ -180,7 +202,7 @@ class VoiceEngine(private val context: Context) {
             return
         }
 
-        stop()
+        stop(releaseFocus = false)
 
         val hasGemini = config.provider == AiProvider.GEMINI && config.apiKey.isNotBlank()
         val isStatusOrError = clean.startsWith("Gemini API ", true) ||
@@ -395,25 +417,43 @@ class VoiceEngine(private val context: Context) {
     private fun speakAndroid(text: String, config: AgentConfig) {
         val engine = androidTts ?: return
         if (!ttsReady) {
-            DiagnosticLog.log("TTS", "Android TTS not ready yet; skipped")
-            val cb = pendingOnDone
-            pendingOnDone = null
-            cb?.invoke()
+            DiagnosticLog.log("TTS", "Android TTS initializing -> queued utterance (${text.length} chars)")
+            pendingColdStart = text to config
             return
         }
         try {
-            val voices = engine.voices.orEmpty()
+            // Cache voice lookup (offline-first!) so we NEVER pay IPC voice-list overhead per turn!
             val desiredName = config.androidVoiceName.trim()
-            val chosen = if (desiredName.isNotEmpty()) {
-                voices.firstOrNull { it.name == desiredName }
-            } else {
-                val lang = Locale.getDefault().language
-                voices.filter { it.locale.language == lang }.maxByOrNull { it.quality }
+            val lang = Locale.getDefault().language
+            val voiceKey = "$desiredName|$lang"
+            if (cachedVoiceKey != voiceKey) {
+                val voices = engine.voices.orEmpty()
+                val chosen = if (desiredName.isNotEmpty()) {
+                    voices.firstOrNull { it.name == desiredName }
+                } else {
+                    val langVoices = voices.filter { it.locale.language == lang }
+                    // Prefer instant ON-DEVICE offline voices over slow cloud-streamed Google voices!
+                    langVoices.filter { !it.isNetworkConnectionRequired }.maxByOrNull { it.quality }
+                        ?: langVoices.maxByOrNull { it.quality }
+                }
+                if (chosen != null) {
+                    engine.voice = chosen
+                    DiagnosticLog.log("TTS", "Selected voice '${chosen.name}' (offline=${!chosen.isNetworkConnectionRequired}, q=${chosen.quality})")
+                }
+                cachedVoiceKey = voiceKey
             }
-            if (chosen != null) engine.voice = chosen
-            engine.setSpeechRate(config.speechRate.coerceIn(0.6f, 1.6f))
-            engine.setPitch(config.speechPitch.coerceIn(0.6f, 1.5f))
+            val rate = config.speechRate.coerceIn(0.6f, 2.0f)
+            val pitch = config.speechPitch.coerceIn(0.6f, 1.5f)
+            if (appliedRate != rate) {
+                engine.setSpeechRate(rate)
+                appliedRate = rate
+            }
+            if (appliedPitch != pitch) {
+                engine.setPitch(pitch)
+                appliedPitch = pitch
+            }
             requestDuckFocus()
+            lastSpeakStartMs = System.currentTimeMillis()
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_sys_tts")
         } catch (e: Exception) {
             DiagnosticLog.err("TTS", "Android TTS speak error", e)
