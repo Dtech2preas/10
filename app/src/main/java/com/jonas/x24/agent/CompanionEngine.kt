@@ -236,14 +236,19 @@ object CompanionEngine {
             return "Plugged in for the night — say 'night mode' if you want DND, dim screen, and quiet volume."
         }
 
-        // 3. Co-Pilot Screen Companion (off / subtle / active)
+        // 3. Co-Pilot Screen Companion (off / subtle / active / chatty)
         val mode = cfg.copilotMode.lowercase()
         if (mode == "off" || pkg.isBlank() || pkg in IGNORED_COPILOT_PKGS || pkg.contains("launcher")) return null
         if (VibeEngine.shouldBackoffApp(context, pkg)) return null
 
-        val globalCooldown = if (mode == "active") 3 * 60_000L else 8 * 60_000L
+        val globalCooldown = when (mode) {
+            "chatty" -> 3 * 60_000L
+            "active" -> 3 * 60_000L
+            else -> 8 * 60_000L
+        }
+        val appCooldown = if (mode == "chatty") 10 * 60_000L else 20 * 60_000L
         if ((now - p.getLong(KEY_LAST_GLOBAL, 0L)) < globalCooldown) return null
-        if ((now - p.getLong(KEY_LAST_APP_PREFIX + pkg, 0L)) < 20 * 60_000L) return null
+        if ((now - p.getLong(KEY_LAST_APP_PREFIX + pkg, 0L)) < appCooldown) return null
         if (access == null) return null
 
         val snap = access.captureSnapshotOrDiff(maxNodes = 45, forceFull = true)
@@ -259,7 +264,7 @@ object CompanionEngine {
                 (low.contains("email") || low.contains("address") || low.contains("full name") ||
                     low.contains("checkout") || low.contains("sign up") || low.contains("submit")) ->
                 "Looks like a form on $label — want help filling it out?"
-            mode == "active" && (pkg.contains("quiz") || pkg.contains("pdf") || pkg.contains("docs")) && isNewOpen ->
+            mode in setOf("active", "chatty") && (pkg.contains("quiz") || pkg.contains("pdf") || pkg.contains("docs")) && isNewOpen ->
                 "Looks like focus time on $label — want 'study mode' on?"
             else -> null
         }
@@ -274,6 +279,71 @@ object CompanionEngine {
             DiagnosticLog.log("COPILOT", "Triggered ($mode) on $pkg: $hint")
         }
         return hint
+    }
+
+    /**
+     * Optional 'chatty' Co-Pilot AI comment: makes 1 tiny zero-tool LLM call after you've been
+     * in a real app >= 25s (daily cap 20, 3m global / 10m per-app cooldown) so Jarvis feels alive!
+     */
+    suspend fun maybeGenerateChattyComment(context: Context): String? {
+        val mem = LocalMemoryStore(context)
+        val cfg = mem.loadConfig()
+        if (!cfg.proactiveEnabled || cfg.copilotMode.lowercase() != "chatty" || !cfg.isConfigured()) return null
+        if (FocusManager.isActive(context) || isQuietTime(context) || isMusicPlayingLoud(context) || JarvisSession.isRunning) return null
+        val access = x24AccessibilityService.instance ?: return null
+        val pkg = access.getCurrentPackageName()
+        if (pkg.isBlank() || pkg in IGNORED_COPILOT_PKGS || pkg.contains("launcher")) return null
+        if (VibeEngine.shouldBackoffApp(context, pkg)) return null
+        val now = System.currentTimeMillis()
+        if (lastAppEnterMs == 0L || (now - lastAppEnterMs) < 25_000L) return null
+
+        val p = prefs(context)
+        if ((now - p.getLong(KEY_LAST_GLOBAL, 0L)) < 3 * 60_000L) return null
+        if ((now - p.getLong(KEY_LAST_APP_PREFIX + pkg, 0L)) < 10 * 60_000L) return null
+
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val dayCount = if (p.getString(KEY_DAY, "") == today) p.getInt(KEY_DAY_COUNT, 0) else 0
+        if (dayCount >= 20) return null
+
+        val snap = access.captureSnapshotOrDiff(maxNodes = 40, forceFull = true)
+        if (snap.length < 40 || snap.contains("password", ignoreCase = true)) return null
+        val label = resolveAppLabel(context, pkg)
+
+        return try {
+            val client = AgentClient()
+            val hist = com.google.gson.JsonArray().apply {
+                add(com.google.gson.JsonObject().apply {
+                    addProperty("role", "user")
+                    addProperty(
+                        "content",
+                        "You are Iron Man's Jarvis glancing briefly at the user's phone ($label). Offer ONE short, natural, witty/helpful observation or offer (max 16 words, no lecturing, no tools). If nothing is interesting, reply SKIP.\n\n${snap.take(1200)}"
+                    )
+                })
+            }
+            val resp = client.step(
+                config = cfg,
+                history = hist,
+                screenSummary = "(proactive chatty glance — do NOT call any tools)",
+                deviceSummary = PhoneVitalsMonitor.formatSummary(context),
+                memoryNotes = "PERSONALITY=${cfg.personalityTone.uppercase()} | ${VibeEngine.formatVibeSummary(context)}",
+                appLayoutMemory = "",
+                screenshotBase64 = null
+            )
+            p.edit()
+                .putLong(KEY_LAST_GLOBAL, now)
+                .putLong(KEY_LAST_APP_PREFIX + pkg, now)
+                .putString(KEY_DAY, today)
+                .putInt(KEY_DAY_COUNT, dayCount + 1)
+                .apply()
+            val reply = resp.reply.trim()
+            if (reply.isBlank() || reply.equals("SKIP", true) || reply.length > 160) return null
+            lastCopilotPkg = pkg
+            lastCopilotOfferAt = now
+            DiagnosticLog.log("COPILOT", "Chatty AI comment on $pkg: $reply")
+            reply
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun resolveAppLabel(context: Context, pkg: String): String {

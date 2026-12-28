@@ -1255,7 +1255,7 @@ class ToolRegistry(
 
             "set_copilot_mode" -> {
                 val mode = call.getString("mode", "subtle").lowercase()
-                    .takeIf { it in setOf("off", "subtle", "active") } ?: "subtle"
+                    .takeIf { it in setOf("off", "subtle", "active", "chatty") } ?: "subtle"
                 memory.saveConfig(memory.loadConfig().copy(copilotMode = mode))
                 ToolResult(call.id, call.name, true, "Co-Pilot mode set to $mode.")
             }

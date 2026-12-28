@@ -168,6 +168,11 @@ object QuickCommands {
                 m.saveConfig(m.loadConfig().copy(copilotMode = "active"))
                 return "Co-Pilot active."
             }
+            "copilot chatty", "co pilot chatty", "chatty mode" -> {
+                val m = LocalMemoryStore(context)
+                m.saveConfig(m.loadConfig().copy(copilotMode = "chatty"))
+                return "Co-Pilot chatty mode on."
+            }
         }
 
         // Smart Clipboard follow-ups ($0, instant)

@@ -23,6 +23,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -121,11 +122,14 @@ class x24AccessibilityService : AccessibilityService() {
 
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
     private val watchExecutor = Executors.newSingleThreadScheduledExecutor()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val recentChanges = ArrayDeque<ScreenChangeEvent>()
     private val changesLock = Any()
     private val screenRevision = AtomicLong(0L)
     private var pendingWatchFuture: ScheduledFuture<*>? = null
     private var realtimePollFuture: ScheduledFuture<*>? = null
+    private var companionFuture: ScheduledFuture<*>? = null
+    private var companionTickCount: Int = 0
 
     private val eventCounter = AtomicLong(0L)
     private val changeSignal = Channel<Long>(Channel.CONFLATED)
@@ -250,6 +254,75 @@ class x24AccessibilityService : AccessibilityService() {
         DiagnosticLog.log("ACCESS", "onServiceConnected (service ACTIVE + watcher ON, realtime=$rt)")
         scheduleWatcherScan(if (rt) 80L else 300L)
         if (rt) updateRealtimeLoop(true)
+        startAlwaysOnCompanion()
+    }
+
+    private fun startAlwaysOnCompanion() {
+        companionFuture?.cancel(false)
+        com.jonas.x24.agent.CompanionEngine.startWatchers(this) { hint ->
+            deliverProactiveHint(hint)
+        }
+        companionFuture = watchExecutor.scheduleWithFixedDelay({
+            try {
+                val ctx = this@x24AccessibilityService
+                companionTickCount++
+                // Run every 30s — even when Floating Bubble is OFF!
+                com.jonas.x24.agent.CompanionEngine.tick(ctx)?.let { deliverProactiveHint(it) }
+                // Check vitals/unfinished loops/notifications every 2 min (every 4th tick)
+                if (companionTickCount % 4 == 0 && !com.jonas.x24.agent.JarvisSession.isRunning) {
+                    com.jonas.x24.agent.JarvisSession.ensureInit(ctx)
+                    com.jonas.x24.agent.JarvisSession.proactive.checkBackgroundNudge()?.let { deliverProactiveHint(it) }
+                }
+                // Background weather refresh every 30m
+                if (com.jonas.x24.agent.CalendarWeatherHelper.shouldRefreshWeather(ctx)) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(ctx)
+                    }
+                }
+                // Optional 'chatty' Co-Pilot AI screen comment
+                val cfg = com.jonas.x24.agent.LocalMemoryStore(ctx).loadConfig()
+                if (cfg.copilotMode.equals("chatty", true) && !com.jonas.x24.agent.JarvisSession.isRunning) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.jonas.x24.agent.CompanionEngine.maybeGenerateChattyComment(ctx)?.let { deliverProactiveHint(it) }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, 45L, 30L, TimeUnit.SECONDS)
+        DiagnosticLog.log("COMPANION", "24/7 proactive companion heartbeat started inside AccessibilityService")
+    }
+
+    private fun deliverProactiveHint(hint: String) {
+        if (hint.isBlank()) return
+        mainHandler.post {
+            try {
+                val ctx = this@x24AccessibilityService
+                com.jonas.x24.agent.JarvisSession.ensureInit(ctx)
+                val cfg = com.jonas.x24.agent.JarvisSession.memory.loadConfig()
+                DiagnosticLog.log("COMPANION", "Proactive speak: $hint")
+                android.widget.Toast.makeText(ctx, "Jarvis: $hint", android.widget.Toast.LENGTH_LONG).show()
+                if (cfg.voiceOut && !com.jonas.x24.agent.JarvisSession.isRunning) {
+                    com.jonas.x24.agent.JarvisSession.voice.speak(hint, cfg)
+                    if (hint.trimEnd().endsWith("?")) {
+                        val estMs = (hint.length * 52L).coerceIn(2200L, 6000L)
+                        mainHandler.postDelayed({
+                            if (!com.jonas.x24.agent.JarvisSession.isRunning && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                val intent = android.content.Intent(ctx, JarvisOverlayService::class.java).apply {
+                                    action = JarvisOverlayService.ACTION_OPEN_AND_LISTEN
+                                    putExtra(JarvisOverlayService.EXTRA_KEEP_HIDDEN, !cfg.overlayEnabled)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    ctx.startForegroundService(intent)
+                                } else {
+                                    ctx.startService(intent)
+                                }
+                            }
+                        }, estMs)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -369,6 +442,8 @@ class x24AccessibilityService : AccessibilityService() {
         super.onDestroy()
         DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
+        companionFuture?.cancel(false)
+        com.jonas.x24.agent.CompanionEngine.stopWatchers(this)
         realtimePollFuture?.cancel(false)
         pendingWatchFuture?.cancel(false)
         watchExecutor.shutdownNow()

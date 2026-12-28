@@ -81,7 +81,7 @@ object AlarmGuardian {
     }
 
     fun onAlarmRemoved(key: String) {
-        activeAlarms.remove(key)
+        if (activeAlarms.remove(key) == null) return
         if (activeAlarms.isEmpty()) {
             DiagnosticLog.log("ALARM", "Alarm dismissed — guardian disarmed")
             resetState()

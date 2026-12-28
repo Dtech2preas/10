@@ -108,31 +108,30 @@ class JarvisOverlayService : Service(), AgentListener {
                     }
                 }
 
-                // 4. Companion Engine heartbeat (Vibe habits, Focus end, Calendar alert, Unplug-brief, Break, Co-Pilot)
-                val compHint = com.jonas.x24.agent.CompanionEngine.tick(this@JarvisOverlayService)
-                if (!compHint.isNullOrBlank()) {
-                    pendingNudgeText = compHint
-                    setOrbState("!", "#F59E0B")
-                    DiagnosticLog.log("COMPANION", "Hint: $compHint")
-                    val cfgNow = JarvisSession.memory.loadConfig()
-                    if (cfgNow.voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
-                        JarvisSession.voice.speak(compHint, cfgNow)
-                        if (compHint.trimEnd().endsWith("?")) {
-                            // Auto open mic briefly for natural hands-free reply to Jarvis's question!
-                            val estMs = (compHint.length * 52L).coerceIn(2200L, 6500L)
-                            handler.postDelayed({
-                                if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
-                                    startListening()
-                                }
-                            }, estMs)
+                // 4. Companion Engine heartbeat (only if AccessibilityService isn't already running it 24/7!)
+                if (x24AccessibilityService.instance == null) {
+                    val compHint = com.jonas.x24.agent.CompanionEngine.tick(this@JarvisOverlayService)
+                    if (!compHint.isNullOrBlank()) {
+                        pendingNudgeText = compHint
+                        setOrbState("!", "#F59E0B")
+                        DiagnosticLog.log("COMPANION", "Hint: $compHint")
+                        val cfgNow = JarvisSession.memory.loadConfig()
+                        if (cfgNow.voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
+                            JarvisSession.voice.speak(compHint, cfgNow)
+                            if (compHint.trimEnd().endsWith("?")) {
+                                val estMs = (compHint.length * 52L).coerceIn(2200L, 6500L)
+                                handler.postDelayed({
+                                    if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                        startListening()
+                                    }
+                                }, estMs)
+                            }
                         }
                     }
-                }
-
-                // 5. Periodic background weather cache refresh (every 30m)
-                if (com.jonas.x24.agent.CalendarWeatherHelper.shouldRefreshWeather(this@JarvisOverlayService)) {
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                        com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(this@JarvisOverlayService)
+                    if (com.jonas.x24.agent.CalendarWeatherHelper.shouldRefreshWeather(this@JarvisOverlayService)) {
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                            com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(this@JarvisOverlayService)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -150,7 +149,7 @@ class JarvisOverlayService : Service(), AgentListener {
     private val nudgeCheckRunnable = object : Runnable {
         override fun run() {
             try {
-                if (!JarvisSession.isRunning && speech?.isListening() != true) {
+                if (x24AccessibilityService.instance == null && !JarvisSession.isRunning && speech?.isListening() != true) {
                     val nudge = JarvisSession.proactive.checkBackgroundNudge()
                     if (!nudge.isNullOrBlank()) {
                         pendingNudgeText = nudge

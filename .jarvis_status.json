@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.9.2-jarvis",
+  "version": "3.9.3-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Add all 10 next-level upgrades: Calendar & 10m alerts, Open-Meteo Weather, Unplug-to-Brief, Timed Focus Mode w/ catch-up, Auto Mic Follow-Up after Jarvis questions, Summarize This, Sleep-Cycle Alarm Picker, Brain Vibe & Habits tab w/ per-app Co-Pilot mute, Persistent Missed-Call list + Focus auto-text, Quick Link & Expense Vault. Build & download signed APK.",
+  "current_goal": "Move 24/7 proactive companion heartbeat into x24AccessibilityService (works even when Floating Bubble is OFF!), add Chatty AI Co-Pilot mode, and squash 3 log bugs (AlarmGuardian spam, false ghost-nudge on 'Done — it's playing now', and 'play any song in my favorite' shortcut).",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.2-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.3-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.2-signed.apk",
-  "updated_at": "2026-12-28T07:45:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.3-signed.apk",
+  "updated_at": "2026-12-28T14:30:00Z"
 }

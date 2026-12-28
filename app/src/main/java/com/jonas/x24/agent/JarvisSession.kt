@@ -399,7 +399,8 @@ object JarvisSession : AgentListener {
                         val secs = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
                         "seek_relative" to "-$secs"
                     }
-                    lower in setOf("play my favorites", "play favorites", "play liked songs") ->
+                    lower in setOf("play my favorites", "play favorites", "play liked songs") ||
+                        Regex("^play\\s+(?:any|a|some|one)?\\s*(?:song|music|track)?\\s*(?:in|from)?\\s*(?:my\\s+)?(?:favorites?|favourites?|liked songs?)$").matches(lower) ->
                         "play_favorites" to ""
                     lower in setOf("play offline", "play offline songs", "play downloaded songs") ->
                         "play_offline" to ""

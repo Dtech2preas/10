@@ -122,6 +122,7 @@ class SettingsActivity : AppCompatActivity() {
         val chipCopilotOff = findViewById<Chip>(R.id.chipCopilotOff)
         val chipCopilotSubtle = findViewById<Chip>(R.id.chipCopilotSubtle)
         val chipCopilotActive = findViewById<Chip>(R.id.chipCopilotActive)
+        val chipCopilotChatty = findViewById<Chip>(R.id.chipCopilotChatty)
         val swCallAnnounce = findViewById<MaterialSwitch>(R.id.swCallAnnounce)
         val swClipboardWatch = findViewById<MaterialSwitch>(R.id.swClipboardWatch)
         val swBreakGuardian = findViewById<MaterialSwitch>(R.id.swBreakGuardian)
@@ -190,12 +191,14 @@ class SettingsActivity : AppCompatActivity() {
         when (selectedCopilotMode.lowercase()) {
             "off" -> chipCopilotOff.isChecked = true
             "active" -> chipCopilotActive.isChecked = true
+            "chatty" -> chipCopilotChatty.isChecked = true
             else -> chipCopilotSubtle.isChecked = true
         }
         cgCopilot.setOnCheckedStateChangeListener { _, checkedIds ->
             selectedCopilotMode = when (checkedIds.firstOrNull()) {
                 R.id.chipCopilotOff -> "off"
                 R.id.chipCopilotActive -> "active"
+                R.id.chipCopilotChatty -> "chatty"
                 else -> "subtle"
             }
         }
