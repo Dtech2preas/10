@@ -384,8 +384,20 @@ class BrainStore private constructor(context: Context) :
             Triple(
                 "com.dtech.ourmusic",
                 "D-TECH Music",
-                "Already controlled 100% headlessly via music_play, music_queue, music_control, music_sleep_timer, music_seek, music_playlist, music_radio, music_custom_mix, music_lyrics, music_download, music_shared_queue. " +
-                    "NEVER call open_app(\"com.dtech.ourmusic\") before, with, or after music_* tools!"
+                "100% HEADLESS control — NEVER call open_app(\"com.dtech.ourmusic\") before, with, or after music_* tools! " +
+                    "ALL Music mappings: 'favorites'/'favourite'/'liked songs' -> music_control{\"action\":\"play_favorites\"}; " +
+                    "'list/show my playlists' -> music_playlist{\"action\":\"list\"}; " +
+                    "'play playlist X' / 'play from X' -> music_playlist{\"action\":\"play\",\"name\":\"X\"}; " +
+                    "'create playlist X' -> music_playlist{\"action\":\"create\",\"name\":\"X\"}; " +
+                    "'add this to playlist X' -> music_playlist{\"action\":\"add_current\",\"name\":\"X\"}; " +
+                    "'play songs by <artist>' / '<artist> radio' -> music_radio{\"artist\":\"<artist>\"}; " +
+                    "'play mix X' -> music_custom_mix{\"title\":\"X\"}; " +
+                    "'offline'/'downloaded songs' -> music_control{\"action\":\"play_offline\"}; " +
+                    "'most played'/'top songs' -> music_control{\"action\":\"play_most_played\"}; " +
+                    "'history'/'recent songs' -> music_control{\"action\":\"history\"}; " +
+                    "'like this' -> like_current; 'unlike' -> unlike_current; 'shuffle' -> toggle_shuffle; 'lyrics' -> music_lyrics; " +
+                    "'download' -> music_download; 'sleep timer N min' -> music_sleep_timer; 'rewind/skip Ns' -> music_seek; " +
+                    "'queue X' -> music_queue; 'play X' -> music_play; 'shared queue' -> music_shared_queue."
             ),
             Triple(
                 "com.chess",
@@ -741,9 +753,18 @@ class BrainStore private constructor(context: Context) :
         val sb = StringBuilder()
         val keywords = extractKeywords(userText)
 
-        // 1. Active app playbook (ALWAYS included when matching app is open OR named in userText!)
+        // 1. Active app playbook (ALWAYS included when matching app is open, named in userText, OR music keywords appear!)
         val matchedPlaybooks = LinkedHashMap<String, BrainPlaybook>()
         getPlaybook(activePkg)?.let { matchedPlaybooks[it.packageName] = it }
+        val musicKeywords = setOf(
+            "play", "song", "songs", "music", "track", "tracks", "playlist", "playlists",
+            "favorite", "favorites", "favourite", "favourites", "liked", "like", "unlike",
+            "artist", "album", "mix", "radio", "queue", "lyrics", "shuffle", "repeat",
+            "offline", "downloaded", "download", "history", "recent", "sleep", "skip", "rewind"
+        )
+        if (keywords.any { it in musicKeywords }) {
+            getPlaybook("com.dtech.ourmusic")?.let { matchedPlaybooks[it.packageName] = it }
+        }
         if (keywords.isNotEmpty()) {
             for (pb in listPlaybooks()) {
                 if (pb.packageName in matchedPlaybooks) continue
@@ -1014,7 +1035,7 @@ class BrainStore private constructor(context: Context) :
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
-        private const val CURRENT_PLAYBOOK_VER = 2
+        private const val CURRENT_PLAYBOOK_VER = 3
 
         const val DEFAULT_AGY_STATUS_RULE =
             "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."

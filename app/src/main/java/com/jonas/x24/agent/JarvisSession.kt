@@ -236,6 +236,15 @@ object JarvisSession : AgentListener {
                     return
                 }
                 val exitAgyClean = lowerAgy.replace(Regex("[.!?,'\"]+"), "").trim()
+                // Open searchable Help & Commands Guide
+                if (exitAgyClean in setOf("help", "commands", "list commands", "what can you do", "jarvis help", "show help", "open help", "help page", "guide")) {
+                    val intent = android.content.Intent(ctx, com.jonas.x24.HelpActivity::class.java).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(intent)
+                    postLocalAssistantMessage("Opened the Jarvis Help & Commands guide.", speakIfEnabled = true)
+                    return
+                }
                 // Async Weather shortcut (fetches live Open-Meteo if cache stale)
                 if (exitAgyClean in setOf("weather", "whats the weather", "what is the weather", "weather today", "will it rain", "is it going to rain")) {
                     items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
@@ -399,12 +408,14 @@ object JarvisSession : AgentListener {
                         val secs = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
                         "seek_relative" to "-$secs"
                     }
-                    lower in setOf("play my favorites", "play favorites", "play liked songs") ||
-                        Regex("^play\\s+(?:any|a|some|one)?\\s*(?:song|music|track)?\\s*(?:in|from)?\\s*(?:my\\s+)?(?:favorites?|favourites?|liked songs?)$").matches(lower) ->
+                    lower in setOf("play my favorites", "play favorites", "play favourites", "play liked songs", "play liked tracks", "shuffle my favorites", "shuffle favorites", "shuffle liked songs", "my favorites", "my liked songs") ||
+                        Regex("^(?:play|put on|shuffle)\\s+(?:any|a|some|one)?\\s*(?:song|songs|music|track|tracks)?\\s*(?:in|from|of)?\\s*(?:my\\s+)?(?:favorites?|favourites?|liked\\s+(?:songs?|tracks?|music))$").matches(lower) ->
                         "play_favorites" to ""
-                    lower in setOf("play offline", "play offline songs", "play downloaded songs") ->
+                    lower in setOf("toggle shuffle", "shuffle on", "shuffle off", "shuffle mode", "shuffle") ->
+                        "toggle_shuffle" to ""
+                    lower in setOf("play offline", "play offline songs", "play offline music", "play downloaded songs", "play downloads", "offline songs") ->
                         "play_offline" to ""
-                    lower in setOf("play my most played", "play most played", "most played songs") ->
+                    lower in setOf("play my most played", "play most played", "most played songs", "most played", "play my top songs", "top songs") ->
                         "play_most_played" to ""
                     lower in setOf("play shared queue", "play ldr queue", "open shared queue") ->
                         "play_shared_queue" to ""
@@ -412,26 +423,43 @@ object JarvisSession : AgentListener {
                         "shared_queue_add" to ""
                     lower in setOf("shared queue status", "whats on the shared queue", "whats my partner listening to", "ldr status") ->
                         "shared_queue_status" to ""
-                    lower in setOf("download this song", "save this song offline", "download current song") ->
+                    lower in setOf("download this song", "save this song offline", "download current song", "download this", "save offline") ->
                         "download" to ""
-                    lower in setOf("list playlists", "my playlists", "show playlists") ->
+                    Regex("^download\\s+(?:the\\s+)?(?:song\\s+)?(.+)$").matches(lower) ->
+                        "download" to clean.replace(Regex("^download\\s+(?:the\\s+)?(?:song\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+                    lower in setOf("list playlists", "list my playlists", "my playlists", "show playlists", "show my playlists", "what playlists do i have", "what are my playlists", "playlists") ->
                         "list_playlists" to ""
-                    lower in setOf("music history", "what did i play earlier", "recent songs") ->
+                    lower in setOf("music history", "what did i play earlier", "recent songs", "recently played", "listening history") ->
                         "history" to "8"
-                    lower.startsWith("play playlist ") && lower.length > 14 ->
-                        "play_playlist" to clean.substringAfter("playlist ").trim()
+                    lower in setOf("artist radio", "start artist radio", "play artist radio") ->
+                        "artist_radio" to ""
+                    Regex("^(?:create|make|new)\\s+(?:a\\s+)?playlist\\s+(?:called\\s+|named\\s+)?(.+)$").matches(lower) ->
+                        "create_playlist" to clean.replace(Regex("^(?:create|make|new)\\s+(?:a\\s+)?playlist\\s+(?:called\\s+|named\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+                    Regex("^(?:play|put on)\\s+(?:from\\s+)?(?:the\\s+|my\\s+)?playlist\\s+(.+)$").matches(lower) ->
+                        "play_playlist" to clean.replace(Regex("^(?:play|put on)\\s+(?:from\\s+)?(?:the\\s+|my\\s+)?playlist\\s+", RegexOption.IGNORE_CASE), "").trim()
                     lower.startsWith("play my ") && lower.endsWith(" playlist") ->
                         "play_playlist" to lower.removePrefix("play my ").removeSuffix(" playlist").trim()
                     lower.startsWith("play my ") && lower.endsWith(" mix") ->
                         "play_custom_mix" to lower.removePrefix("play my ").removeSuffix(" mix").trim()
                     lower.startsWith("play mix ") && lower.length > 9 ->
                         "play_custom_mix" to clean.substringAfter("mix ").trim()
-                    lower.startsWith("start ") && lower.endsWith(" radio") ->
-                        "artist_radio" to lower.removePrefix("start ").removeSuffix(" radio").trim()
+                    lower.startsWith("play custom mix ") && lower.length > 16 ->
+                        "play_custom_mix" to clean.substringAfter("mix ").trim()
+                    Regex("^(?:play|put on)\\s+(?:songs?|music|tracks?)\\s+by\\s+(.+)$").matches(lower) ->
+                        "artist_radio" to clean.replace(Regex("^(?:play|put on)\\s+(?:songs?|music|tracks?)\\s+by\\s+", RegexOption.IGNORE_CASE), "").trim()
+                    Regex("^(?:play|start)\\s+(.+)\\s+radio$").matches(lower) ->
+                        "artist_radio" to lower.replace(Regex("^(?:play|start)\\s+"), "").removeSuffix(" radio").trim()
+                    Regex("^play\\s+(.+)\\s+(?:songs?|tracks?|music)$").matches(lower) &&
+                        !lower.contains("favorite") && !lower.contains("favourite") && !lower.contains("liked") &&
+                        !lower.contains("offline") && !lower.contains("most played") && !lower.contains("top") ->
+                        "artist_radio" to clean.replace(Regex("^play\\s+", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+(?:songs?|tracks?|music)$", RegexOption.IGNORE_CASE), "").trim()
+                    Regex("^(?:add|save)\\s+(?:this|this song|current song)?\\s*(?:to\\s+)?(?:my\\s+)?playlist\\s+(.+)$").matches(lower) ->
+                        "add_to_playlist" to clean.replace(Regex("^(?:add|save)\\s+(?:this|this song|current song)?\\s*(?:to\\s+)?(?:my\\s+)?playlist\\s+", RegexOption.IGNORE_CASE), "").trim()
                     lower.startsWith("add this to ") && lower.endsWith(" playlist") ->
                         "add_to_playlist" to lower.removePrefix("add this to ").removeSuffix(" playlist").trim()
-                    lower.startsWith("queue ") && lower.length > 7 ->
-                        "queue" to clean.replace(Regex("^(?:queue\\s+)+", RegexOption.IGNORE_CASE), "").trim()
+                    Regex("^(?:queue|play next|add)\\s+(.+?)(?:\\s+to\\s+(?:the\\s+)?queue)?$").matches(lower) &&
+                        (lower.startsWith("queue ") || lower.startsWith("play next ") || lower.endsWith("to queue") || lower.endsWith("to the queue")) ->
+                        "queue" to clean.replace(Regex("^(?:queue|play next|add)\\s+", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+to\\s+(?:the\\s+)?queue$", RegexOption.IGNORE_CASE), "").trim()
                     lower.startsWith("play ") && lower.length > 6 &&
                         !lower.contains("chess") && !lower.contains("game") &&
                         !lower.contains("the next") && !lower.contains("next move") &&

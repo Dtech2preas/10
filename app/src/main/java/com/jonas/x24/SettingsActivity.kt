@@ -114,6 +114,8 @@ class SettingsActivity : AppCompatActivity() {
         val swVoice = findViewById<MaterialSwitch>(R.id.swVoiceOut)
         val swProactive = findViewById<MaterialSwitch>(R.id.swProactive)
         val swShake = findViewById<MaterialSwitch>(R.id.swShake)
+        val swWakeWord = findViewById<MaterialSwitch>(R.id.swWakeWord)
+        val etPicovoiceKey = findViewById<TextInputEditText>(R.id.etPicovoiceKey)
         val swReadNotifsAloud = findViewById<MaterialSwitch>(R.id.swReadNotifsAloud)
         val cgPersonality = findViewById<ChipGroup>(R.id.cgPersonality)
         val chipToneWitty = findViewById<Chip>(R.id.chipToneWitty)
@@ -175,6 +177,8 @@ class SettingsActivity : AppCompatActivity() {
         swVoice.isChecked = cfg.voiceOut
         swProactive.isChecked = cfg.proactiveEnabled
         swShake.isChecked = cfg.shakeEnabled
+        swWakeWord.isChecked = cfg.wakeWordEnabled
+        etPicovoiceKey.setText(cfg.picovoiceAccessKey)
         swReadNotifsAloud.isChecked = cfg.readNotifsAloud
         swCallAnnounce.isChecked = cfg.callAnnounceEnabled
         swClipboardWatch.isChecked = cfg.clipboardWatchEnabled
@@ -341,7 +345,9 @@ class SettingsActivity : AppCompatActivity() {
             breakGuardianEnabled = swBreakGuardian.isChecked,
             azureSpeechRegion = etAzureSpeechRegion.text?.toString().orEmpty(),
             azureSpeechVoice = selectedAzureVoice,
-            azureSpeechKey = etAzureSpeechKey.text?.toString().orEmpty()
+            azureSpeechKey = etAzureSpeechKey.text?.toString().orEmpty(),
+            wakeWordEnabled = swWakeWord.isChecked,
+            picovoiceAccessKey = etPicovoiceKey.text?.toString().orEmpty()
         )
 
         btnTestVoice.setOnClickListener {
@@ -445,6 +451,22 @@ class SettingsActivity : AppCompatActivity() {
         btnSave.setOnClickListener {
             val updated = buildCurrentConfig()
             memory.saveConfig(updated)
+            if (updated.wakeWordEnabled && updated.picovoiceAccessKey.isNotBlank()) {
+                com.jonas.x24.agent.WakeWordEngine.start(applicationContext, updated.picovoiceAccessKey) {
+                    val intent = android.content.Intent(applicationContext, com.jonas.x24.services.JarvisOverlayService::class.java).apply {
+                        action = com.jonas.x24.services.JarvisOverlayService.ACTION_OPEN_AND_LISTEN
+                        putExtra(com.jonas.x24.services.JarvisOverlayService.EXTRA_KEEP_HIDDEN, !updated.overlayEnabled)
+                        putExtra(com.jonas.x24.services.JarvisOverlayService.EXTRA_SINGLE_SHOT, true)
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        applicationContext.startForegroundService(intent)
+                    } else {
+                        applicationContext.startService(intent)
+                    }
+                }
+            } else {
+                com.jonas.x24.agent.WakeWordEngine.stop()
+            }
             Toast.makeText(this, "Saved (${selectedProvider.label}).", Toast.LENGTH_SHORT).show()
             finish()
         }
@@ -475,6 +497,10 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnOpenAgySessions).setOnClickListener {
             startActivity(android.content.Intent(this, AgySessionsActivity::class.java))
+        }
+
+        findViewById<Button>(R.id.btnOpenHelp).setOnClickListener {
+            startActivity(android.content.Intent(this, HelpActivity::class.java))
         }
 
         findViewById<Button>(R.id.btnExportBrain).setOnClickListener {

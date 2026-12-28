@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.9.5-jarvis",
+  "version": "4.0.0-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Add Azure Neural Speech TTS (southafricanorth, en-GB-RyanNeural classic Jarvis voice + 8 more voices, raw 24kHz PCM sentence-pipelined playback, SSML rate/pitch, optional key override, seamless offline fallback).",
+  "current_goal": "Offline 'Hey Jarvis' wake word (Picovoice Porcupine ~3MB), searchable Help & Commands Guide, full D-TECH Music NLU + auto-injected v3 playbook, single-shot auto-mic using VoiceEngine onFinished (kills double ding), RMS noise-floor gating, Shake locked to Bubble-ON only, and speak-only proactive comments (no Toast).",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.5-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.0.0-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.5-signed.apk",
-  "updated_at": "2026-12-28T23:04:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.0.0-signed.apk",
+  "updated_at": "2026-12-28T23:54:00Z"
 }

@@ -123,6 +123,11 @@
             android:exported="false"
             android:label="Termux / Agy Sessions" />
 
+        <activity
+            android:name=".HelpActivity"
+            android:exported="false"
+            android:label="Jarvis Help &amp; Commands" />
+
         <!-- Visible foreground service while an agent loop is actively running -->
         <service
             android:name=".services.AgentForegroundService"

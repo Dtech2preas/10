@@ -246,7 +246,20 @@ class x24AccessibilityService : AccessibilityService() {
         }
         DiagnosticLog.init(this)
         val rt = try {
-            com.jonas.x24.agent.LocalMemoryStore(this).loadConfig().realtimeMode
+            val cfg = com.jonas.x24.agent.LocalMemoryStore(this).loadConfig()
+            if (cfg.wakeWordEnabled && cfg.picovoiceAccessKey.isNotBlank()) {
+                com.jonas.x24.agent.WakeWordEngine.start(this, cfg.picovoiceAccessKey) {
+                    mainHandler.post {
+                        val intent = android.content.Intent(this, JarvisOverlayService::class.java).apply {
+                            action = JarvisOverlayService.ACTION_OPEN_AND_LISTEN
+                            putExtra(JarvisOverlayService.EXTRA_KEEP_HIDDEN, !cfg.overlayEnabled)
+                            putExtra(JarvisOverlayService.EXTRA_SINGLE_SHOT, true)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+                    }
+                }
+            }
+            cfg.realtimeMode
         } catch (_: Exception) {
             false
         }
@@ -300,25 +313,29 @@ class x24AccessibilityService : AccessibilityService() {
                 com.jonas.x24.agent.JarvisSession.ensureInit(ctx)
                 val cfg = com.jonas.x24.agent.JarvisSession.memory.loadConfig()
                 DiagnosticLog.log("COMPANION", "Proactive speak: $hint")
-                android.widget.Toast.makeText(ctx, "Jarvis: $hint", android.widget.Toast.LENGTH_LONG).show()
+                // Speak ONLY — no intrusive notification Toast over active apps!
                 if (cfg.voiceOut && !com.jonas.x24.agent.JarvisSession.isRunning) {
-                    com.jonas.x24.agent.JarvisSession.voice.speak(hint, cfg)
-                    if (hint.trimEnd().endsWith("?")) {
-                        val estMs = (hint.length * 52L).coerceIn(2200L, 6000L)
-                        mainHandler.postDelayed({
-                            if (!com.jonas.x24.agent.JarvisSession.isRunning && !com.jonas.x24.agent.CallAssistant.isInCall) {
-                                val intent = android.content.Intent(ctx, JarvisOverlayService::class.java).apply {
-                                    action = JarvisOverlayService.ACTION_OPEN_AND_LISTEN
-                                    putExtra(JarvisOverlayService.EXTRA_KEEP_HIDDEN, !cfg.overlayEnabled)
-                                }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    ctx.startForegroundService(intent)
-                                } else {
-                                    ctx.startService(intent)
+                    val expectsReply = hint.trimEnd().endsWith("?")
+                    com.jonas.x24.agent.JarvisSession.voice.speak(
+                        hint,
+                        cfg,
+                        onFinished = if (expectsReply) {
+                            {
+                                if (!com.jonas.x24.agent.JarvisSession.isRunning && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                    val intent = android.content.Intent(ctx, JarvisOverlayService::class.java).apply {
+                                        action = JarvisOverlayService.ACTION_OPEN_AND_LISTEN
+                                        putExtra(JarvisOverlayService.EXTRA_KEEP_HIDDEN, !cfg.overlayEnabled)
+                                        putExtra(JarvisOverlayService.EXTRA_SINGLE_SHOT, true)
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        ctx.startForegroundService(intent)
+                                    } else {
+                                        ctx.startService(intent)
+                                    }
                                 }
                             }
-                        }, estMs)
-                    }
+                        } else null
+                    )
                 }
             } catch (_: Exception) {
             }
@@ -443,6 +460,7 @@ class x24AccessibilityService : AccessibilityService() {
         DiagnosticLog.log("ACCESS", "onDestroy (process stopping or service disabled)")
         instance = null
         companionFuture?.cancel(false)
+        com.jonas.x24.agent.WakeWordEngine.stop()
         com.jonas.x24.agent.CompanionEngine.stopWatchers(this)
         realtimePollFuture?.cancel(false)
         pendingWatchFuture?.cancel(false)

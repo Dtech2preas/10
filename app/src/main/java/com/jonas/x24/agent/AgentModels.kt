@@ -57,7 +57,9 @@ data class AgentConfig(
     val breakGuardianEnabled: Boolean = true,
     val azureSpeechRegion: String = "southafricanorth",
     val azureSpeechVoice: String = "en-GB-RyanNeural",
-    val azureSpeechKey: String = ""
+    val azureSpeechKey: String = "",
+    val wakeWordEnabled: Boolean = false,
+    val picovoiceAccessKey: String = ""
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

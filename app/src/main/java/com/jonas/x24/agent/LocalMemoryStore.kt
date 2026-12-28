@@ -51,7 +51,9 @@ class LocalMemoryStore(context: Context) {
             breakGuardianEnabled = prefs.getBoolean(KEY_BREAK_GUARDIAN, true),
             azureSpeechRegion = prefs.getString(KEY_AZURE_SPEECH_REGION, "southafricanorth")?.takeIf { it.isNotBlank() } ?: "southafricanorth",
             azureSpeechVoice = prefs.getString(KEY_AZURE_SPEECH_VOICE, "en-GB-RyanNeural")?.takeIf { it.isNotBlank() } ?: "en-GB-RyanNeural",
-            azureSpeechKey = prefs.getString(KEY_AZURE_SPEECH_KEY, "") ?: ""
+            azureSpeechKey = prefs.getString(KEY_AZURE_SPEECH_KEY, "") ?: "",
+            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_WORD_ENABLED, false),
+            picovoiceAccessKey = prefs.getString(KEY_PICOVOICE_KEY, "") ?: ""
         )
     }
 
@@ -90,6 +92,8 @@ class LocalMemoryStore(context: Context) {
             .putString(KEY_AZURE_SPEECH_REGION, config.azureSpeechRegion.trim().lowercase().ifEmpty { "southafricanorth" })
             .putString(KEY_AZURE_SPEECH_VOICE, config.azureSpeechVoice.trim().ifEmpty { "en-GB-RyanNeural" })
             .putString(KEY_AZURE_SPEECH_KEY, config.azureSpeechKey.trim())
+            .putBoolean(KEY_WAKE_WORD_ENABLED, config.wakeWordEnabled)
+            .putString(KEY_PICOVOICE_KEY, config.picovoiceAccessKey.trim())
             .apply()
     }
 
@@ -187,6 +191,8 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_AZURE_SPEECH_REGION = "azure_speech_region"
         private const val KEY_AZURE_SPEECH_VOICE = "azure_speech_voice"
         private const val KEY_AZURE_SPEECH_KEY = "azure_speech_key"
+        private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
+        private const val KEY_PICOVOICE_KEY = "picovoice_access_key"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"

@@ -216,13 +216,18 @@ class JarvisOverlayService : Service(), AgentListener {
         scheduleAutoDim()
         if (JarvisSession.memory.loadConfig().shakeEnabled) {
             shakeDetector = ShakeDetector(this) {
-                handler.post { startListening() }
+                handler.post {
+                    // NEVER trigger shake-to-talk when the floating Bubble is hidden/OFF!
+                    if (!stealthMode && JarvisSession.memory.loadConfig().overlayEnabled && bubbleView?.visibility == View.VISIBLE) {
+                        startListening()
+                    }
+                }
             }.also { it.start() }
         }
         JarvisSession.onOverlayAutoListenRequested = { forConfirm ->
             handler.post {
                 if (forConfirm) syncConfirmPill()
-                startListening()
+                startListening(singleShot = true)
             }
         }
         handler.postDelayed(nudgeCheckRunnable, 2 * 60 * 1000L)
@@ -232,15 +237,18 @@ class JarvisOverlayService : Service(), AgentListener {
                 pendingNudgeText = hint
                 setOrbState("!", "#F59E0B")
                 if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
-                    JarvisSession.voice.speak(hint, JarvisSession.memory.loadConfig())
-                    if (hint.trimEnd().endsWith("?")) {
-                        val estMs = (hint.length * 52L).coerceIn(2200L, 5500L)
-                        handler.postDelayed({
-                            if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
-                                startListening()
+                    val expectsReply = hint.trimEnd().endsWith("?")
+                    JarvisSession.voice.speak(
+                        hint,
+                        JarvisSession.memory.loadConfig(),
+                        onFinished = if (expectsReply) {
+                            {
+                                if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                    startListening(singleShot = true)
+                                }
                             }
-                        }, estMs)
-                    }
+                        } else null
+                    )
                 }
             }
         }
@@ -258,9 +266,10 @@ class JarvisOverlayService : Service(), AgentListener {
             }
             ACTION_OPEN_AND_LISTEN -> {
                 val showBubble = !keepHidden && JarvisSession.memory.loadConfig().overlayEnabled
+                val singleShot = intent.getBooleanExtra(EXTRA_SINGLE_SHOT, false)
                 stealthMode = !showBubble
                 bubbleView?.visibility = if (showBubble) View.VISIBLE else View.GONE
-                if (bubbleView != null) startListening()
+                if (bubbleView != null) startListening(singleShot = singleShot)
             }
             else -> {
                 // Normal Bubble ON start
@@ -521,12 +530,12 @@ class JarvisOverlayService : Service(), AgentListener {
         setOnClickListener { onClick() }
     }
 
-    private fun startListening() {
+    private fun startListening(singleShot: Boolean = false) {
         wakeOrb()
         JarvisSession.voice.stop()
         FeedbackCue.playListenStart(this)
         setOrbState("…", "#F59E0B")
-        speech?.start()
+        speech?.start(singleShot = singleShot)
     }
 
     private fun removeViews() {
@@ -612,6 +621,7 @@ class JarvisOverlayService : Service(), AgentListener {
         const val ACTION_HIDE = "com.jonas.x24.OVERLAY_HIDE"
         const val ACTION_OPEN_AND_LISTEN = "com.jonas.x24.OVERLAY_LISTEN"
         const val EXTRA_KEEP_HIDDEN = "keep_hidden"
+        const val EXTRA_SINGLE_SHOT = "single_shot"
 
         @Volatile
         var isActive: Boolean = false

@@ -10,11 +10,10 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 /**
- * Patient Android SpeechRecognizer wrapper that avoids cutting the user off
- * during natural breaths or thinking pauses.
- *
- * Accumulates partial/final segments and waits [pauseTimeoutMs] of quiet
- * before finalizing and calling [onFinal].
+ * Patient Android SpeechRecognizer wrapper with:
+ *  - Optional `singleShot` mode for auto-follow-up mic (eliminates the confusing double mic ding!)
+ *  - Lightweight RMS noise-floor tracking so ambient TV/fan hum doesn't keep the mic alive
+ *  - Automatic WakeWordEngine pause/resume so Porcupine & SpeechRecognizer never fight over the mic
  */
 class SmartSpeechListener(
     private val context: Context,
@@ -26,8 +25,15 @@ class SmartSpeechListener(
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var singleShotMode = false
     private val buffer = StringBuilder()
     private var lastPartial = ""
+
+    // Lightweight adaptive noise-floor tracking
+    private var ambientRms = 1.5f
+    private var rmsSamples = 0
+    private var sawSpeechEnergy = false
+    private var lastSpeechEnergyMs = 0L
 
     private val finalizeRunnable = Runnable {
         val full = combinedText()
@@ -40,22 +46,28 @@ class SmartSpeechListener(
     }
 
     private val restartRunnable = Runnable {
-        if (active) startSegment()
+        if (active && !singleShotMode) startSegment()
     }
 
     fun isListening(): Boolean = active
 
-    fun start() {
+    fun start(singleShot: Boolean = false) {
         handler.post {
             stopInternal()
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 onState(false, "Speech recognition unavailable.")
                 return@post
             }
+            WakeWordEngine.pause()
             buffer.clear()
             lastPartial = ""
+            ambientRms = 1.5f
+            rmsSamples = 0
+            sawSpeechEnergy = false
+            lastSpeechEnergyMs = System.currentTimeMillis()
+            singleShotMode = singleShot
             active = true
-            onState(true, "Listening... (take your time)")
+            onState(true, if (singleShot) "Listening for reply..." else "Listening... (take your time)")
             startSegment()
         }
     }
@@ -92,6 +104,7 @@ class SmartSpeechListener(
         } catch (_: Exception) {
         }
         recognizer = null
+        WakeWordEngine.resume()
     }
 
     private fun combinedText(): String {
@@ -115,6 +128,7 @@ class SmartSpeechListener(
             SpeechRecognizer.createSpeechRecognizer(context)
         } catch (_: Exception) {
             active = false
+            WakeWordEngine.resume()
             onState(false, "Could not start mic.")
             return
         }
@@ -131,11 +145,22 @@ class SmartSpeechListener(
                 handler.removeCallbacks(finalizeRunnable)
             }
 
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                if (!active) return
+                // Calibrate noise floor during first ~8 quiet frames, then ignore low hum
+                if (rmsSamples < 8) {
+                    ambientRms = (ambientRms * rmsSamples + rmsdB.coerceAtLeast(0f)) / (rmsSamples + 1)
+                    rmsSamples++
+                } else if (rmsdB > ambientRms + 2.6f) {
+                    sawSpeechEnergy = true
+                    lastSpeechEnergyMs = System.currentTimeMillis()
+                }
+            }
+
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
-                // Don't finalize immediately — give the user breathing room!
+                // Handled gracefully by onResults / finalizeRunnable
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -147,6 +172,8 @@ class SmartSpeechListener(
                     .orEmpty()
                 if (text.isNotEmpty()) {
                     lastPartial = text
+                    sawSpeechEnergy = true
+                    lastSpeechEnergyMs = System.currentTimeMillis()
                     handler.removeCallbacks(finalizeRunnable)
                     onPartial(combinedText())
                 }
@@ -165,14 +192,24 @@ class SmartSpeechListener(
                     if (buffer.isNotEmpty()) buffer.append(' ')
                     buffer.append(chosen)
                     onPartial(combinedText())
-                    // Re-open listening silently while waiting for the pause window to expire
-                    handler.removeCallbacks(finalizeRunnable)
-                    handler.postDelayed(finalizeRunnable, pauseTimeoutMs)
-                    handler.removeCallbacks(restartRunnable)
-                    handler.postDelayed(restartRunnable, 120L)
+                    if (singleShotMode) {
+                        // Single-shot reply mode: submit IMMEDIATELY with zero second mic ding!
+                        handler.removeCallbacks(finalizeRunnable)
+                        handler.post(finalizeRunnable)
+                    } else {
+                        val quietForMs = System.currentTimeMillis() - lastSpeechEnergyMs
+                        handler.removeCallbacks(finalizeRunnable)
+                        val waitMs = if (quietForMs > 1200L) 700L else pauseTimeoutMs
+                        handler.postDelayed(finalizeRunnable, waitMs)
+                        // Only silently restart if user might still be actively talking (never restart on quiet ambient hum!)
+                        if (sawSpeechEnergy && quietForMs < 1500L) {
+                            handler.removeCallbacks(restartRunnable)
+                            handler.postDelayed(restartRunnable, 180L)
+                        }
+                    }
                 } else if (buffer.isNotEmpty()) {
                     handler.removeCallbacks(finalizeRunnable)
-                    handler.postDelayed(finalizeRunnable, 700L)
+                    handler.postDelayed(finalizeRunnable, 400L)
                 } else {
                     stopInternal()
                     onState(false, "Didn't catch anything.")
@@ -185,7 +222,6 @@ class SmartSpeechListener(
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         if (buffer.isNotEmpty() || lastPartial.isNotBlank()) {
-                            // User finished speaking after their pause — submit!
                             handler.removeCallbacks(finalizeRunnable)
                             handler.post(finalizeRunnable)
                         } else {
@@ -208,12 +244,13 @@ class SmartSpeechListener(
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
+        val effectivePause = if (singleShotMode) 1400L else pauseTimeoutMs
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, pauseTimeoutMs + 800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, pauseTimeoutMs)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, effectivePause + 600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, effectivePause)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, if (singleShotMode) 900L else 1400L)
         }
         try {
             sr.startListening(intent)
