@@ -15,6 +15,7 @@ enum class AiProvider(val id: String, val label: String) {
 
 enum class TtsEngine(val id: String, val label: String) {
     HYBRID("hybrid", "Hybrid (Fast + Studio)"),
+    AZURE_TTS("azure_tts", "Azure Neural (Jarvis)"),
     GEMINI_TTS("gemini_tts", "Gemini Neural Voice"),
     ANDROID_TTS("android_tts", "Phone System Voice");
 
@@ -53,7 +54,10 @@ data class AgentConfig(
     val alarmBackupNumber: String = "",
     val clipboardWatchEnabled: Boolean = true,
     val callAnnounceEnabled: Boolean = true,
-    val breakGuardianEnabled: Boolean = true
+    val breakGuardianEnabled: Boolean = true,
+    val azureSpeechRegion: String = "southafricanorth",
+    val azureSpeechVoice: String = "en-GB-RyanNeural",
+    val azureSpeechKey: String = ""
 ) {
     fun isConfigured(): Boolean = when (provider) {
         AiProvider.GEMINI -> apiKey.isNotBlank()

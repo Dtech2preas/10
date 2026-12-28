@@ -446,6 +446,13 @@
             app:selectionRequired="true">
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipTtsAzure"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Azure Neural (Jarvis)" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipTtsHybrid"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
@@ -493,6 +500,38 @@
                 android:text="Test"
                 android:textSize="12sp"
                 app:cornerRadius="10dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layoutAzureSpeechOpts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone"
+            android:layout_marginBottom="8dp">
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Azure Speech Region (e.g. southafricanorth)"
+                android:layout_marginBottom="6dp">
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etAzureSpeechRegion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="text" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Optional Speech API Key (blank = reuse Azure key)">
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etAzureSpeechKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textPassword" />
+            </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout

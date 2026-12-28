@@ -43,6 +43,7 @@ class SettingsActivity : AppCompatActivity() {
     private var selectedProvider: AiProvider = AiProvider.GEMINI
     private var selectedTtsEngine: TtsEngine = TtsEngine.ANDROID_TTS
     private var selectedGeminiVoice: String = LocalMemoryStore.DEFAULT_GEMINI_VOICE
+    private var selectedAzureVoice: String = "en-GB-RyanNeural"
     private var selectedAndroidVoice: String = ""
     private var selectedThinkingLevel: String = "minimal"
     private var selectedPersonality: String = "witty"
@@ -69,6 +70,7 @@ class SettingsActivity : AppCompatActivity() {
         selectedProvider = cfg.provider
         selectedTtsEngine = cfg.ttsEngine
         selectedGeminiVoice = cfg.ttsVoice
+        selectedAzureVoice = cfg.azureSpeechVoice
         selectedAndroidVoice = cfg.androidVoiceName
         selectedThinkingLevel = cfg.thinkingLevel
         selectedPersonality = cfg.personalityTone
@@ -131,9 +133,13 @@ class SettingsActivity : AppCompatActivity() {
         val tvPauseLabel = findViewById<TextView>(R.id.tvPauseLabel)
         val sbPauseTimeout = findViewById<SeekBar>(R.id.sbPauseTimeout)
         val cgTtsEngine = findViewById<ChipGroup>(R.id.cgTtsEngine)
+        val chipTtsAzure = findViewById<Chip>(R.id.chipTtsAzure)
         val chipTtsHybrid = findViewById<Chip>(R.id.chipTtsHybrid)
         val chipTtsGemini = findViewById<Chip>(R.id.chipTtsGemini)
         val chipTtsAndroid = findViewById<Chip>(R.id.chipTtsAndroid)
+        val layoutAzureSpeechOpts = findViewById<LinearLayout>(R.id.layoutAzureSpeechOpts)
+        val etAzureSpeechRegion = findViewById<TextInputEditText>(R.id.etAzureSpeechRegion)
+        val etAzureSpeechKey = findViewById<TextInputEditText>(R.id.etAzureSpeechKey)
         val btnPickVoice = findViewById<Button>(R.id.btnPickVoice)
         val btnTestVoice = findViewById<Button>(R.id.btnTestVoice)
         val tilTtsModel = findViewById<TextInputLayout>(R.id.tilTtsModel)
@@ -204,6 +210,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         etIgnoredNotifs.setText(cfg.ignoredNotifPackages)
         etTtsModel.setText(cfg.ttsModel)
+        etAzureSpeechRegion.setText(cfg.azureSpeechRegion)
+        etAzureSpeechKey.setText(cfg.azureSpeechKey)
 
         // Pause timeout range: 1.2s .. 5.2s (progress 0..40 => 100ms per step)
         sbPauseTimeout.progress = (((cfg.pauseTimeoutMs - 1200L) / 100L).toInt()).coerceIn(0, 40)
@@ -216,14 +224,19 @@ class SettingsActivity : AppCompatActivity() {
         fun currentPitch(): Float = 0.7f + (sbSpeechPitch.progress / 60f) * 0.6f
 
         fun updateVoiceUi() {
-            val isAndroidOnly = selectedTtsEngine == TtsEngine.ANDROID_TTS
-            val isGemini = !isAndroidOnly
-            tilTtsModel.visibility = if (isGemini) View.VISIBLE else View.GONE
-            layoutAndroidVoiceTune.visibility = if (selectedTtsEngine == TtsEngine.GEMINI_TTS) View.GONE else View.VISIBLE
-            btnPickVoice.text = if (isGemini) {
-                "Voice: $selectedGeminiVoice"
-            } else {
-                if (selectedAndroidVoice.isBlank()) "Voice: Auto (best local)" else "Voice: ${selectedAndroidVoice.take(22)}"
+            val isAzureTts = selectedTtsEngine == TtsEngine.AZURE_TTS
+            val isGeminiOnly = selectedTtsEngine == TtsEngine.GEMINI_TTS
+            val isHybrid = selectedTtsEngine == TtsEngine.HYBRID
+            val showAzureOpts = isAzureTts || (isHybrid && selectedProvider == AiProvider.AZURE)
+            layoutAzureSpeechOpts.visibility = if (showAzureOpts) View.VISIBLE else View.GONE
+            tilTtsModel.visibility = if (isGeminiOnly || (isHybrid && selectedProvider == AiProvider.GEMINI)) View.VISIBLE else View.GONE
+            layoutAndroidVoiceTune.visibility = if (isGeminiOnly) View.GONE else View.VISIBLE
+            btnPickVoice.text = when {
+                isAzureTts || (isHybrid && selectedProvider == AiProvider.AZURE) ->
+                    "Voice: ${selectedAzureVoice.removePrefix("en-").replace("Neural", "")}"
+                isGeminiOnly || (isHybrid && selectedProvider == AiProvider.GEMINI) ->
+                    "Voice: $selectedGeminiVoice"
+                else -> if (selectedAndroidVoice.isBlank()) "Voice: Auto (offline)" else "Voice: ${selectedAndroidVoice.take(22)}"
             }
             tvRateLabel.text = String.format(Locale.US, "Speed: %.2fx", currentRate())
             tvPitchLabel.text = String.format(Locale.US, "Pitch: %.2fx", currentPitch())
@@ -231,6 +244,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         when (selectedTtsEngine) {
+            TtsEngine.AZURE_TTS -> chipTtsAzure.isChecked = true
             TtsEngine.HYBRID -> chipTtsHybrid.isChecked = true
             TtsEngine.GEMINI_TTS -> chipTtsGemini.isChecked = true
             TtsEngine.ANDROID_TTS -> chipTtsAndroid.isChecked = true
@@ -239,6 +253,7 @@ class SettingsActivity : AppCompatActivity() {
 
         cgTtsEngine.setOnCheckedStateChangeListener { _, checkedIds ->
             selectedTtsEngine = when (checkedIds.firstOrNull()) {
+                R.id.chipTtsAzure -> TtsEngine.AZURE_TTS
                 R.id.chipTtsHybrid -> TtsEngine.HYBRID
                 R.id.chipTtsGemini -> TtsEngine.GEMINI_TTS
                 else -> TtsEngine.ANDROID_TTS
@@ -256,7 +271,17 @@ class SettingsActivity : AppCompatActivity() {
         sbPauseTimeout.setOnSeekBarChangeListener(seekListener)
 
         btnPickVoice.setOnClickListener {
-            if (selectedTtsEngine == TtsEngine.GEMINI_TTS) {
+            if (selectedTtsEngine == TtsEngine.AZURE_TTS || (selectedTtsEngine == TtsEngine.HYBRID && selectedProvider == AiProvider.AZURE)) {
+                val labels = VoiceEngine.AZURE_VOICES.map { it.second }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Choose Azure Neural Voice")
+                    .setItems(labels) { _, idx ->
+                        selectedAzureVoice = VoiceEngine.AZURE_VOICES[idx].first
+                        updateVoiceUi()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            } else if (selectedTtsEngine == TtsEngine.GEMINI_TTS) {
                 val labels = VoiceEngine.GEMINI_VOICES.map { it.second }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle("Choose Gemini Voice")
@@ -313,7 +338,10 @@ class SettingsActivity : AppCompatActivity() {
             alarmBackupNumber = etAlarmBackup.text?.toString().orEmpty(),
             clipboardWatchEnabled = swClipboardWatch.isChecked,
             callAnnounceEnabled = swCallAnnounce.isChecked,
-            breakGuardianEnabled = swBreakGuardian.isChecked
+            breakGuardianEnabled = swBreakGuardian.isChecked,
+            azureSpeechRegion = etAzureSpeechRegion.text?.toString().orEmpty(),
+            azureSpeechVoice = selectedAzureVoice,
+            azureSpeechKey = etAzureSpeechKey.text?.toString().orEmpty()
         )
 
         btnTestVoice.setOnClickListener {

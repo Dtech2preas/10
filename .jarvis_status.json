@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.9.4-jarvis",
+  "version": "3.9.5-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Offline-first instant Android TTS (skips slow cloud Google voice), cached voice/rate/pitch (zero IPC per turn), no AudioFocus churn, cold-start speech queue, first-audio latency logging, and 2.0x max speech rate.",
+  "current_goal": "Add Azure Neural Speech TTS (southafricanorth, en-GB-RyanNeural classic Jarvis voice + 8 more voices, raw 24kHz PCM sentence-pipelined playback, SSML rate/pitch, optional key override, seamless offline fallback).",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.4-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.5-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.4-signed.apk",
-  "updated_at": "2026-12-28T22:22:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.5-signed.apk",
+  "updated_at": "2026-12-28T23:04:00Z"
 }

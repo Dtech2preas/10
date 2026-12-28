@@ -48,7 +48,10 @@ class LocalMemoryStore(context: Context) {
             alarmBackupNumber = prefs.getString(KEY_ALARM_BACKUP_NUMBER, "") ?: "",
             clipboardWatchEnabled = prefs.getBoolean(KEY_CLIPBOARD_WATCH, true),
             callAnnounceEnabled = prefs.getBoolean(KEY_CALL_ANNOUNCE, true),
-            breakGuardianEnabled = prefs.getBoolean(KEY_BREAK_GUARDIAN, true)
+            breakGuardianEnabled = prefs.getBoolean(KEY_BREAK_GUARDIAN, true),
+            azureSpeechRegion = prefs.getString(KEY_AZURE_SPEECH_REGION, "southafricanorth")?.takeIf { it.isNotBlank() } ?: "southafricanorth",
+            azureSpeechVoice = prefs.getString(KEY_AZURE_SPEECH_VOICE, "en-GB-RyanNeural")?.takeIf { it.isNotBlank() } ?: "en-GB-RyanNeural",
+            azureSpeechKey = prefs.getString(KEY_AZURE_SPEECH_KEY, "") ?: ""
         )
     }
 
@@ -84,6 +87,9 @@ class LocalMemoryStore(context: Context) {
             .putBoolean(KEY_CLIPBOARD_WATCH, config.clipboardWatchEnabled)
             .putBoolean(KEY_CALL_ANNOUNCE, config.callAnnounceEnabled)
             .putBoolean(KEY_BREAK_GUARDIAN, config.breakGuardianEnabled)
+            .putString(KEY_AZURE_SPEECH_REGION, config.azureSpeechRegion.trim().lowercase().ifEmpty { "southafricanorth" })
+            .putString(KEY_AZURE_SPEECH_VOICE, config.azureSpeechVoice.trim().ifEmpty { "en-GB-RyanNeural" })
+            .putString(KEY_AZURE_SPEECH_KEY, config.azureSpeechKey.trim())
             .apply()
     }
 
@@ -178,6 +184,9 @@ class LocalMemoryStore(context: Context) {
         private const val KEY_CLIPBOARD_WATCH = "clipboard_watch"
         private const val KEY_CALL_ANNOUNCE = "call_announce"
         private const val KEY_BREAK_GUARDIAN = "break_guardian"
+        private const val KEY_AZURE_SPEECH_REGION = "azure_speech_region"
+        private const val KEY_AZURE_SPEECH_VOICE = "azure_speech_voice"
+        private const val KEY_AZURE_SPEECH_KEY = "azure_speech_key"
         private const val KEY_TERMUX_WORKFLOWS = "termux_workflows"
         private const val KEY_MEMORY_NOTES = "memory_notes"
         private const val KEY_MIGRATED_ANDROID_TTS_V26 = "migrated_android_tts_v26"

@@ -205,18 +205,30 @@ class VoiceEngine(private val context: Context) {
         stop(releaseFocus = false)
 
         val hasGemini = config.provider == AiProvider.GEMINI && config.apiKey.isNotBlank()
+        val effectiveAzureKey = config.azureSpeechKey.trim().ifBlank {
+            if (config.provider == AiProvider.AZURE) config.apiKey.trim() else ""
+        }
+        val hasAzureSpeech = effectiveAzureKey.isNotBlank()
         val isStatusOrError = clean.startsWith("Gemini API ", true) ||
             clean.startsWith("Gemini returned ", true) ||
+            clean.startsWith("Azure AI HTTP ", true) ||
             clean.startsWith("Could not reach ", true) ||
             clean.startsWith("Stopped", true) ||
             clean.startsWith("Failed to parse ", true)
-        val useGemini = hasGemini && !isStatusOrError && when (config.ttsEngine) {
+
+        val useAzure = hasAzureSpeech && !isStatusOrError && when (config.ttsEngine) {
+            TtsEngine.AZURE_TTS -> true
+            TtsEngine.HYBRID -> config.provider == AiProvider.AZURE && clean.length > 55
+            else -> false
+        }
+        val useGemini = !useAzure && hasGemini && !isStatusOrError && when (config.ttsEngine) {
             TtsEngine.GEMINI_TTS -> true
             TtsEngine.ANDROID_TTS -> false
             TtsEngine.HYBRID -> clean.length > 85 // instant Phone Voice for short replies, Studio voice for longer answers!
+            TtsEngine.AZURE_TTS -> false
         }
 
-        if (!useGemini) {
+        if (!useAzure && !useGemini) {
             DiagnosticLog.log("TTS", "Speaking via Android TTS (${clean.length} chars)")
             pendingOnDone = onFinished
             speakAndroid(clean, config)
@@ -224,27 +236,35 @@ class VoiceEngine(private val context: Context) {
         }
 
         val sentences = splitIntoSpeechChunks(clean)
+        val engineLabel = if (useAzure) "Azure Neural TTS" else "Gemini TTS"
+        val voiceLabel = if (useAzure) config.azureSpeechVoice else config.ttsVoice
         DiagnosticLog.log(
             "TTS",
-            "Gemini TTS start | voice=${config.ttsVoice} model=${config.ttsModel} chunks=${sentences.size} chars=${clean.length}"
+            "$engineLabel start | voice=$voiceLabel region=${config.azureSpeechRegion} chunks=${sentences.size} chars=${clean.length}"
         )
 
         speakJob = scope.launch {
             onStatusNote?.invoke("Synthesizing voice...")
             try {
                 // Pipeline: start fetching chunk i+1 while chunk i plays!
-                var currentFetch = async(Dispatchers.IO) { fetchGeminiPcm(sentences[0], config) }
+                var currentFetch = async(Dispatchers.IO) {
+                    if (useAzure) fetchAzurePcm(sentences[0], config, effectiveAzureKey)
+                    else fetchGeminiPcm(sentences[0], config)
+                }
                 for (i in sentences.indices) {
                     if (!isActive) break
                     val (pcmData, err) = currentFetch.await()
                     if (!isActive) break
                     val nextFetch = if (i + 1 < sentences.size && isActive) {
-                        async(Dispatchers.IO) { fetchGeminiPcm(sentences[i + 1], config) }
+                        async(Dispatchers.IO) {
+                            if (useAzure) fetchAzurePcm(sentences[i + 1], config, effectiveAzureKey)
+                            else fetchGeminiPcm(sentences[i + 1], config)
+                        }
                     } else null
 
                     if (pcmData == null) {
                         nextFetch?.cancel()
-                        DiagnosticLog.log("TTS", "Gemini TTS chunk ${i + 1} failed ($err) -> Android fallback")
+                        DiagnosticLog.log("TTS", "$engineLabel chunk ${i + 1} failed ($err) -> Android fallback")
                         val remaining = sentences.drop(i).joinToString(" ")
                         pendingOnDone = onFinished
                         speakAndroid(remaining, config)
@@ -255,22 +275,71 @@ class VoiceEngine(private val context: Context) {
                     val durationMs = ((bytes.size / 2.0) / sampleRate * 1000.0).toLong()
                     DiagnosticLog.log(
                         "TTS",
-                        "Playing chunk ${i + 1}/${sentences.size}: ${bytes.size}B @ ${sampleRate}Hz (~${durationMs}ms)"
+                        "Playing $engineLabel chunk ${i + 1}/${sentences.size}: ${bytes.size}B @ ${sampleRate}Hz (~${durationMs}ms)"
                     )
                     withContext(Dispatchers.IO) {
                         playPcm16MonoFull(bytes, sampleRate)
                     }
                     if (nextFetch != null) currentFetch = nextFetch
                 }
-                DiagnosticLog.log("TTS", "Gemini TTS finished all ${sentences.size} chunks cleanly")
+                DiagnosticLog.log("TTS", "$engineLabel finished all ${sentences.size} chunks cleanly")
                 if (isActive) onFinished?.invoke()
             } catch (e: kotlinx.coroutines.CancellationException) {
-                DiagnosticLog.log("TTS", "Gemini TTS cancelled")
+                DiagnosticLog.log("TTS", "$engineLabel cancelled")
             } catch (e: Exception) {
-                DiagnosticLog.err("TTS", "Gemini TTS unexpected error", e)
+                DiagnosticLog.err("TTS", "$engineLabel unexpected error", e)
                 pendingOnDone = onFinished
                 speakAndroid(clean, config)
             }
+        }
+    }
+
+    private fun fetchAzurePcm(
+        text: String,
+        config: AgentConfig,
+        speechKey: String
+    ): Pair<Pair<ByteArray, Int>?, String?> {
+        val started = System.currentTimeMillis()
+        val region = config.azureSpeechRegion.trim().lowercase().ifEmpty { "southafricanorth" }
+        val voiceName = config.azureSpeechVoice.trim().ifEmpty { "en-GB-RyanNeural" }
+        val locale = voiceName.split("-").take(2).joinToString("-").ifBlank { "en-GB" }
+        val ratePct = (((config.speechRate.coerceIn(0.6f, 2.0f) - 1.0f) * 100f).toInt())
+        val rateAttr = if (ratePct >= 0) "+${ratePct}%" else "${ratePct}%"
+        val pitchPct = (((config.speechPitch.coerceIn(0.6f, 1.5f) - 1.0f) * 50f).toInt())
+        val pitchAttr = if (pitchPct >= 0) "+${pitchPct}%" else "${pitchPct}%"
+        val escaped = text
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+        val ssml = "<speak version='1.0' xml:lang='$locale'><voice name='$voiceName'><prosody rate='$rateAttr' pitch='$pitchAttr'>$escaped</prosody></voice></speak>"
+        val url = "https://$region.tts.speech.microsoft.com/cognitiveservices/v1"
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("Ocp-Apim-Subscription-Key", speechKey)
+            .addHeader("Content-Type", "application/ssml+xml")
+            .addHeader("X-Microsoft-OutputFormat", "raw-24khz-16bit-mono-pcm")
+            .addHeader("User-Agent", "Jarvis-x24")
+            .post(ssml.toRequestBody("application/ssml+xml; charset=utf-8".toMediaType()))
+            .build()
+        return try {
+            http.newCall(req).execute().use { resp ->
+                val ms = System.currentTimeMillis() - started
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string()?.take(200).orEmpty()
+                    DiagnosticLog.log("TTS", "Azure Speech HTTP ${resp.code} (${ms}ms): $errBody")
+                    return null to "HTTP ${resp.code}"
+                }
+                val bytes = resp.body?.bytes()
+                if (bytes == null || bytes.size < 100) {
+                    return null to "Empty audio"
+                }
+                DiagnosticLog.log("TTS", "Azure Speech fetched ${bytes.size}B in ${ms}ms ($voiceName)")
+                (bytes to 24000) to null
+            }
+        } catch (e: Exception) {
+            null to (e.message ?: "network error")
         }
     }
 
@@ -461,6 +530,18 @@ class VoiceEngine(private val context: Context) {
     }
 
     companion object {
+        val AZURE_VOICES = listOf(
+            "en-GB-RyanNeural" to "Ryan (UK — Classic Jarvis!)",
+            "en-GB-OliverNeural" to "Oliver (UK — Warm, polished)",
+            "en-US-AndrewMultilingualNeural" to "Andrew (US — Ultra-natural)",
+            "en-US-BrianMultilingualNeural" to "Brian (US — Smooth, confident)",
+            "en-US-DavisNeural" to "Davis (US — Expressive)",
+            "en-US-GuyNeural" to "Guy (US — Clear, upbeat)",
+            "en-US-AvaMultilingualNeural" to "Ava (US — Warm female)",
+            "en-ZA-LukeNeural" to "Luke (South Africa — Male)",
+            "en-ZA-LeahNeural" to "Leah (South Africa — Female)"
+        )
+
         val GEMINI_VOICES = listOf(
             "Charon" to "Charon (Calm, deep — Jarvis vibe)",
             "Orus" to "Orus (Firm, crisp)",
