@@ -13,9 +13,17 @@ import android.telecom.TelecomManager
 import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.jonas.x24.commands.CommandManager
 import com.jonas.x24.services.x24AccessibilityService
 import com.jonas.x24.services.x24NotificationService
+
+data class MissedCallRecord(
+    val number: String,
+    val displayName: String,
+    val timestampMs: Long
+)
 
 /**
  * Native Android 15 Call Assistant (zero root).
@@ -25,6 +33,11 @@ import com.jonas.x24.services.x24NotificationService
  * directly into GSM call audio without VoIP forwarding.
  */
 object CallAssistant {
+
+    private const val PREFS = "jarvis_call_prefs"
+    private const val KEY_MISSED = "missed_calls_json"
+    private val gson = Gson()
+    private val autoRepliedAt = mutableMapOf<String, Long>()
 
     @Volatile var isRinging: Boolean = false
         private set
@@ -51,8 +64,18 @@ object CallAssistant {
                 DiagnosticLog.log("CALL", "Incoming call from '$display' ($currentNumber)")
 
                 val cfg = LocalMemoryStore(context).loadConfig()
+                val isVip = isVipCaller(context, currentName, currentNumber)
+                // Focus Mode auto-text rule (non-VIP callers only, 60m cooldown per caller)
+                if (!isVip && FocusManager.isActive(context) && FocusManager.isAutoTextEnabled(context) && currentNumber.isNotBlank()) {
+                    val now = System.currentTimeMillis()
+                    val lastSent = autoRepliedAt[currentNumber] ?: 0L
+                    if ((now - lastSent) > 60 * 60_000L) {
+                        autoRepliedAt[currentNumber] = now
+                        sendSmsSafe(context, currentNumber, "In focus mode right now — I'll call you back shortly.")
+                        DiagnosticLog.log("CALL", "Focus auto-text sent to $display")
+                    }
+                }
                 if (cfg.callAnnounceEnabled) {
-                    val isVip = isVipCaller(context, currentName, currentNumber)
                     val dndOn = try {
                         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                         nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL
@@ -76,6 +99,7 @@ object CallAssistant {
                 if (isRinging && (currentNumber.isNotEmpty() || currentName.isNotEmpty())) {
                     lastMissedNumber = currentNumber
                     lastMissedName = currentName
+                    recordMissedCall(context, currentNumber, currentName.ifBlank { formatReadableNumber(currentNumber) }.ifBlank { "Unknown caller" })
                     DiagnosticLog.log("CALL", "Missed call saved: $lastMissedName ($lastMissedNumber)")
                 }
                 isRinging = false
@@ -151,6 +175,58 @@ object CallAssistant {
     fun callBackLastMissed(context: Context, commands: CommandManager): Pair<Boolean, String> {
         if (lastMissedNumber.isBlank()) return false to "No missed call recorded yet."
         return commands.makeCall(lastMissedNumber)
+    }
+
+    private fun recordMissedCall(context: Context, number: String, displayName: String) {
+        try {
+            val list = loadMissedCalls(context).toMutableList()
+            list.add(0, MissedCallRecord(number, displayName, System.currentTimeMillis()))
+            while (list.size > 30) list.removeAt(list.lastIndex)
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_MISSED, gson.toJson(list)).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadMissedCalls(context: Context): List<MissedCallRecord> {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_MISSED, "[]") ?: "[]"
+        return try {
+            val type = object : TypeToken<List<MissedCallRecord>>() {}.type
+            gson.fromJson(raw, type) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun getMissedCallsSince(context: Context, sinceMs: Long): List<MissedCallRecord> =
+        loadMissedCalls(context).filter { it.timestampMs >= sinceMs }
+
+    fun formatMissedCallsToday(context: Context): String {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val list = getMissedCallsSince(context, cal.timeInMillis)
+        if (list.isEmpty()) return "No missed calls today."
+        val tf = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+        return "${list.size} missed call${if (list.size == 1) "" else "s"} today: " +
+            list.take(5).joinToString("; ") { "${it.displayName} (${tf.format(java.util.Date(it.timestampMs))})" } + "."
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sendSmsSafe(context: Context, number: String, message: String) {
+        try {
+            val mgr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(SmsManager::class.java)
+            } else {
+                SmsManager.getDefault()
+            }
+            mgr?.sendTextMessage(number, null, message, null, null)
+        } catch (_: Exception) {
+        }
     }
 
     fun isVipCaller(context: Context, name: String, number: String): Boolean {

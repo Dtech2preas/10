@@ -1,5 +1,6 @@
 package com.jonas.x24.services
 
+import kotlinx.coroutines.launch
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -107,14 +108,31 @@ class JarvisOverlayService : Service(), AgentListener {
                     }
                 }
 
-                // 4. Companion Engine heartbeat (Vibe habits, Break Guardian, Focus/Night, Co-Pilot)
+                // 4. Companion Engine heartbeat (Vibe habits, Focus end, Calendar alert, Unplug-brief, Break, Co-Pilot)
                 val compHint = com.jonas.x24.agent.CompanionEngine.tick(this@JarvisOverlayService)
                 if (!compHint.isNullOrBlank()) {
                     pendingNudgeText = compHint
                     setOrbState("!", "#F59E0B")
                     DiagnosticLog.log("COMPANION", "Hint: $compHint")
-                    if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
-                        JarvisSession.voice.speak(compHint, JarvisSession.memory.loadConfig())
+                    val cfgNow = JarvisSession.memory.loadConfig()
+                    if (cfgNow.voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
+                        JarvisSession.voice.speak(compHint, cfgNow)
+                        if (compHint.trimEnd().endsWith("?")) {
+                            // Auto open mic briefly for natural hands-free reply to Jarvis's question!
+                            val estMs = (compHint.length * 52L).coerceIn(2200L, 6500L)
+                            handler.postDelayed({
+                                if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                    startListening()
+                                }
+                            }, estMs)
+                        }
+                    }
+                }
+
+                // 5. Periodic background weather cache refresh (every 30m)
+                if (com.jonas.x24.agent.CalendarWeatherHelper.shouldRefreshWeather(this@JarvisOverlayService)) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(this@JarvisOverlayService)
                     }
                 }
             } catch (_: Exception) {
@@ -216,6 +234,14 @@ class JarvisOverlayService : Service(), AgentListener {
                 setOrbState("!", "#F59E0B")
                 if (JarvisSession.memory.loadConfig().voiceOut && !JarvisSession.isRunning && speech?.isListening() != true) {
                     JarvisSession.voice.speak(hint, JarvisSession.memory.loadConfig())
+                    if (hint.trimEnd().endsWith("?")) {
+                        val estMs = (hint.length * 52L).coerceIn(2200L, 5500L)
+                        handler.postDelayed({
+                            if (!JarvisSession.isRunning && speech?.isListening() != true && !com.jonas.x24.agent.CallAssistant.isInCall) {
+                                startListening()
+                            }
+                        }, estMs)
+                    }
                 }
             }
         }

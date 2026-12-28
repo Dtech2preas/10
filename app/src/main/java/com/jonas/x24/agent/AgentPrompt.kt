@@ -94,6 +94,9 @@ Device & utilities:
 - acknowledge_alarm {} -> Stop escalating Alarm Guardian wake-up alerts.
 - set_copilot_mode {"mode": "off"|"subtle"|"active"} / set_personality {"tone": "witty"|"warm"|"tactical"|"short"} / set_alarm_backup {"number": string}
 - check_screen_time {} / get_vibe_profile {} -> Tracked app habits & learned user vibe.
+- get_weather {"refresh"?: boolean} / get_schedule {"tomorrow"?: boolean} -> Live weather & calendar.
+- start_focus {"minutes": number, "label"?: string} / stop_focus {} / get_missed_calls {} -> Focus DND + catch-up & missed calls list.
+- save_expense {"amount": number, "item": string} / get_expenses {"days"?: number} / save_link {"url": string, "note"?: string} / find_links {"query"?: string} / set_sleep_cycle_alarm {"cycles": number}
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
 - brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.

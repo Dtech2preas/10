@@ -50,6 +50,7 @@ class BrainActivity : AppCompatActivity() {
                 R.id.chipTabFacts -> "facts"
                 R.id.chipTabRecipes -> "recipes"
                 R.id.chipTabLessons -> "lessons"
+                R.id.chipTabVibe -> "vibe"
                 else -> "playbooks"
             }
             render()
@@ -158,6 +159,38 @@ class BrainActivity : AppCompatActivity() {
                             brain.deleteLesson(l.id)
                             backupAndRefresh("Lesson deleted.")
                         }
+                    )
+                }
+            }
+
+            "vibe" -> {
+                val vitals = com.jonas.x24.agent.PhoneVitalsMonitor.formatSummary(this)
+                val weather = com.jonas.x24.agent.CalendarWeatherHelper.getCachedWeatherShort(this).ifBlank { "not fetched yet" }
+                val focus = com.jonas.x24.agent.FocusManager.getStatus(this)
+                val vibe = com.jonas.x24.agent.VibeEngine.formatVibeSummary(this)
+                addCard(
+                    title = "Live Phone Status & Vibe",
+                    body = "Vitals: $vitals\nWeather: $weather\nFocus: $focus\n$vibe",
+                    onTap = { Toast.makeText(this, "Updates automatically as you use Jarvis.", Toast.LENGTH_SHORT).show() },
+                    onDelete = {}
+                )
+                val habits = brain.listTopAppHabits(20).filter {
+                    q.isEmpty() || "${it.appLabel} ${it.packageName}".lowercase().contains(q)
+                }
+                if (habits.isEmpty()) addEmpty("No app habits tracked yet — keep using your phone with the bubble active.")
+                habits.forEach { h ->
+                    val mins = h.totalSecs / 60
+                    val muted = h.copilotIgnored >= 3 && h.copilotEngaged == 0
+                    val copilotState = if (muted) "MUTED" else "active (engaged=${h.copilotEngaged}, ignored=${h.copilotIgnored})"
+                    addCard(
+                        title = "${h.appLabel} (${if (mins > 0) "${mins}m" else "${h.totalSecs}s"}, ${h.opensCount}x)",
+                        body = "Peak hour: ${h.peakHour}:00 · Co-Pilot: $copilotState\nTap to ${if (muted) "unmute" else "mute"} Co-Pilot for this app.",
+                        onTap = {
+                            brain.setAppCopilotMuted(h.packageName, !muted)
+                            Toast.makeText(this, if (muted) "Co-Pilot unmuted for ${h.appLabel}." else "Co-Pilot muted for ${h.appLabel}.", Toast.LENGTH_SHORT).show()
+                            render()
+                        },
+                        onDelete = {}
                     )
                 }
             }

@@ -85,6 +85,48 @@ object QuickCommands {
             return VibeEngine.formatVibeSummary(context)
         }
 
+        // Calendar & Schedule ($0, instant)
+        when (norm) {
+            "schedule", "my schedule", "whats on my schedule", "calendar", "my calendar", "events today", "todays schedule" ->
+                return CalendarWeatherHelper.formatScheduleSummary(context, tomorrow = false)
+            "schedule tomorrow", "my schedule tomorrow", "tomorrows schedule", "whats on my schedule tomorrow", "events tomorrow" ->
+                return CalendarWeatherHelper.formatScheduleSummary(context, tomorrow = true)
+        }
+
+        // Timed Focus Mode with Catch-Up Summary ($0, instant)
+        Regex("^(?:focus|start focus|focus mode)(?: for)?\\s+(\\d{1,3})\\s*(?:m|min|mins|minute|minutes)?$").find(norm)?.let { m ->
+            val mins = m.groupValues[1].toIntOrNull() ?: return@let
+            return FocusManager.startFocus(context, mins)
+        }
+        when (norm) {
+            "stop focus", "end focus", "exit focus", "focus off" ->
+                return FocusManager.stopFocus(context, commands)
+            "focus status", "how long on focus" ->
+                return FocusManager.getStatus(context)
+        }
+
+        // Missed Calls Callback List ($0, instant)
+        if (norm in setOf("missed calls", "missed calls today", "callback list", "who called", "who called me")) {
+            return CallAssistant.formatMissedCallsToday(context)
+        }
+
+        // Sleep-Cycle Alarm Picker ($0, instant)
+        VaultHelper.trySetCycleAlarm(norm, commands)?.let { return it }
+
+        // Quick Expense & Link Vault ($0, instant)
+        VaultHelper.tryLogExpense(context, norm)?.let { return it }
+        when (norm) {
+            "how much did i spend today", "expenses today", "spent today" ->
+                return VaultHelper.summarizeExpenses(context, days = 1)
+            "how much did i spend", "how much did i spend this week", "my expenses", "expenses", "weekly spending" ->
+                return VaultHelper.summarizeExpenses(context, days = 7)
+            "saved links", "my links", "list links" ->
+                return VaultHelper.searchLinks(context, "")
+        }
+        Regex("^(?:find|search) link\\s+(.+)$").find(norm)?.let { m ->
+            return VaultHelper.searchLinks(context, m.groupValues[1])
+        }
+
         // Personality Tone switcher ($0, instant)
         when (norm) {
             "be witty", "witty mode" -> {
@@ -421,13 +463,21 @@ object QuickCommands {
         return "${entries.size} notification${if (entries.size == 1) "" else "s"} — $top$more."
     }
 
-    private fun buildDailyBriefing(context: Context): String {
+    internal fun buildDailyBriefing(context: Context): String {
         val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
         val date = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         val charging = bm?.isCharging == true
         val batt = if (pct >= 0) "Battery $pct%${if (charging) " charging" else ""}" else "Battery unknown"
+
+        val weather = CalendarWeatherHelper.getCachedWeatherShort(context)
+        val weatherPart = if (weather.isNotBlank()) " Weather: $weather." else ""
+
+        val calPart = if (CalendarWeatherHelper.hasCalendarPermission(context)) {
+            val ev = CalendarWeatherHelper.readEventsForDay(context, 0)
+            if (ev.isEmpty()) " Clear calendar today." else " ${ev.size} calendar event${if (ev.size == 1) "" else "s"} today (next: ${ev.first().title})."
+        } else ""
 
         val cfg = LocalMemoryStore(context).loadConfig()
         val entries = try {
@@ -448,7 +498,7 @@ object QuickCommands {
         val goal = GoalManager.load(context)
         val gPart = if (goal.active) " Active goal: ${goal.title}." else ""
 
-        return "It's $time on $date. $batt. $notifPart$qPart$gPart"
+        return "It's $time on $date. $batt.$weatherPart$calPart $notifPart$qPart$gPart"
     }
 
     private fun tryParseTimer(norm: String): Pair<Int, String>? {

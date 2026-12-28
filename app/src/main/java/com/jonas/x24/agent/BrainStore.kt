@@ -273,6 +273,15 @@ class BrainStore private constructor(context: Context) :
         writableDatabase.update("app_habits", cv, "package_name = ?", arrayOf(pkg))
     }
 
+    fun setAppCopilotMuted(pkg: String, muted: Boolean) {
+        val existing = getAppHabit(pkg) ?: return
+        val cv = ContentValues().apply {
+            put("copilot_ignored", if (muted) 99 else 0)
+            put("copilot_engaged", if (muted) 0 else existing.copilotEngaged)
+        }
+        writableDatabase.update("app_habits", cv, "package_name = ?", arrayOf(pkg))
+    }
+
     fun getAppHabit(pkg: String): AppHabit? {
         readableDatabase.rawQuery(
             "SELECT package_name, app_label, opens_count, total_secs, peak_hour, copilot_engaged, copilot_ignored, last_seen FROM app_habits WHERE package_name = ?",

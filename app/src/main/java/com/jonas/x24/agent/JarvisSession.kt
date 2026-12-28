@@ -236,6 +236,37 @@ object JarvisSession : AgentListener {
                     return
                 }
                 val exitAgyClean = lowerAgy.replace(Regex("[.!?,'\"]+"), "").trim()
+                // Async Weather shortcut (fetches live Open-Meteo if cache stale)
+                if (exitAgyClean in setOf("weather", "whats the weather", "what is the weather", "weather today", "will it rain", "is it going to rain")) {
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    scope.launch {
+                        val w = CalendarWeatherHelper.getWeatherFull(ctx)
+                        postLocalAssistantMessage(w, speakIfEnabled = true)
+                    }
+                    return
+                }
+                // One-command Summarize / TL;DR current visible screen!
+                if (exitAgyClean in setOf("summarize this", "tldr", "tl dr", "summarize page", "summarize screen", "explain this page", "read this page", "whats on this page")) {
+                    val access = com.jonas.x24.services.x24AccessibilityService.instance
+                    if (access != null) {
+                        val rawScreen = access.getRawTerminalText(4500).ifBlank {
+                            access.captureSnapshotOrDiff(maxNodes = com.jonas.x24.services.x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
+                        }
+                        if (rawScreen.isNotBlank()) {
+                            items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                            uiListeners.forEach { it.onAddItem(items.last()) }
+                            scope.launch {
+                                orchestrator.runTurn(
+                                    "Summarize the main points of this screen in 2-3 short spoken sentences. Do NOT call any tools:\n\n${rawScreen.take(4000)}",
+                                    attachScreenshot = false,
+                                    preloadedScreenshotBase64 = null
+                                )
+                            }
+                            return
+                        }
+                    }
+                }
                 if (exitAgyClean in setOf("exit agy", "exit agy mode", "stop agy", "stop agy mode", "leave session", "done with termux", "exit termux mode", "stop termux session")) {
                     GoalManager.cancelGoal(ctx)
                     GoalManager.clearActiveAgySession(ctx)

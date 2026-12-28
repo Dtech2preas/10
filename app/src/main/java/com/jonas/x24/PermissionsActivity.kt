@@ -177,6 +177,15 @@ class PermissionsActivity : AppCompatActivity() {
         }
 
         addRow(
+            title = "Calendar (Schedule & Alerts)",
+            desc = "Lets Jarvis read today's/tomorrow's schedule and alert you 10 minutes before events.",
+            granted = hasPerm(Manifest.permission.READ_CALENDAR),
+            actionLabel = "Grant"
+        ) {
+            permLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+        }
+
+        addRow(
             title = "Optional: Phone, Calls, Contacts, SMS & Location",
             desc = "Needed for caller announcements, voice answer/decline, busy SMS replies, and location lookup.",
             granted = hasPerm(Manifest.permission.CALL_PHONE) &&

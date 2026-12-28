@@ -1277,6 +1277,35 @@ class ToolRegistry(
 
             "get_vibe_profile" -> ToolResult(call.id, call.name, true, VibeEngine.formatVibeSummary(context))
 
+            "get_weather" -> ToolResult(call.id, call.name, true, CalendarWeatherHelper.getWeatherFull(context, forceRefresh = call.getBoolean("refresh", false)))
+
+            "get_schedule" -> ToolResult(call.id, call.name, true, CalendarWeatherHelper.formatScheduleSummary(context, tomorrow = call.getBoolean("tomorrow", false)))
+
+            "start_focus" -> ToolResult(call.id, call.name, true, FocusManager.startFocus(context, call.getInt("minutes", 45), call.getString("label", "Focus")))
+
+            "stop_focus" -> ToolResult(call.id, call.name, true, FocusManager.stopFocus(context, commands))
+
+            "get_missed_calls" -> ToolResult(call.id, call.name, true, CallAssistant.formatMissedCallsToday(context))
+
+            "save_expense" -> {
+                val amt = call.getString("amount").toDoubleOrNull() ?: call.getInt("amount", 0).toDouble()
+                if (amt <= 0.0) ToolResult(call.id, call.name, false, "Missing positive 'amount'.")
+                else ToolResult(call.id, call.name, true, VaultHelper.saveExpense(context, amt, call.getString("item", "general"), call.getString("currency", "R")))
+            }
+
+            "get_expenses" -> ToolResult(call.id, call.name, true, VaultHelper.summarizeExpenses(context, call.getInt("days", 7)))
+
+            "save_link" -> ToolResult(call.id, call.name, true, VaultHelper.saveLink(context, call.getString("url"), call.getString("note")))
+
+            "find_links" -> ToolResult(call.id, call.name, true, VaultHelper.searchLinks(context, call.getString("query")))
+
+            "set_sleep_cycle_alarm" -> {
+                val cycles = call.getInt("cycles", 5).coerceIn(1, 8)
+                val (h, min) = VaultHelper.computeWakeTime(cycles)
+                val res = commands.setAlarm(h, min, "Jarvis ${cycles}-cycle alarm")
+                ToolResult(call.id, call.name, res.first, if (res.first) "Set a $cycles-cycle alarm for %02d:%02d.".format(h, min) else res.second)
+            }
+
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
     }

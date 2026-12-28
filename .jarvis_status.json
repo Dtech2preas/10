@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "3.9.0-jarvis",
+  "version": "3.9.2-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Full Iron Man Companion Pack (100% non-root) + all 8 daily-use $0 upgrades: PhoneVitalsMonitor (thermal/battery/storage/RAM), CompanionEngine (Co-Pilot forms/errors, Smart Clipboard, Headphone Companion, Night/Focus offers), AlarmGuardian (escalating wake-up + optional backup SMS), CallAssistant (announce, VIP, voice answer/decline + SMS), VibeEngine (living vibe/habit learning, Break Guardian, Unfinished Loops, daily reflection), Personality Tone slider, and expanded QuickCommands.",
+  "current_goal": "Add all 10 next-level upgrades: Calendar & 10m alerts, Open-Meteo Weather, Unplug-to-Brief, Timed Focus Mode w/ catch-up, Auto Mic Follow-Up after Jarvis questions, Summarize This, Sleep-Cycle Alarm Picker, Brain Vibe & Habits tab w/ per-app Co-Pilot mute, Persistent Missed-Call list + Focus auto-text, Quick Link & Expense Vault. Build & download signed APK.",
   "next_steps": [
-    "Verify green CI for Jarvis v3.9.0 (code 34). Hold APK download until user asks."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v3.9.2-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "",
-  "updated_at": "2026-12-28T07:16:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v3.9.2-signed.apk",
+  "updated_at": "2026-12-28T07:45:00Z"
 }

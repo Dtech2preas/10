@@ -28,6 +28,8 @@ object CompanionEngine {
     private const val KEY_DAY_COUNT = "copilot_day_count"
     private const val KEY_LAST_HEADSET = "last_headset_prompt"
     private const val KEY_LAST_NIGHT_OFFER = "last_night_offer"
+    private const val KEY_LAST_UNPLUG_BRIEF_DAY = "last_unplug_brief_day"
+    @Volatile private var wasCharging: Boolean? = null
 
     private val IGNORED_COPILOT_PKGS = setOf(
         "com.jonas.x24", "com.termux", "com.miui.home", "com.google.android.apps.nexuslauncher",
@@ -196,7 +198,30 @@ object CompanionEngine {
         }
         VibeEngine.maybeRunDailyReflection(context)
 
-        if (!cfg.proactiveEnabled || isQuietTime(context) || JarvisSession.isRunning) return null
+        // 0. Focus Mode auto-finish catch-up summary (fires even during DND!)
+        FocusManager.checkFocusFinished(context)?.let { return it }
+
+        // 0b. Upcoming calendar event alert (10 min before)
+        if (cfg.proactiveEnabled && !CallAssistant.isInCall && !CallAssistant.isRinging) {
+            CalendarWeatherHelper.checkUpcomingEventAlert(context)?.let { return it }
+        }
+
+        // 0c. Unplug-to-Brief morning trigger (unplugging 05:00-11:00, once per morning)
+        val vitals = PhoneVitalsMonitor.read(context)
+        val prevChg = wasCharging
+        wasCharging = vitals.isCharging
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val p = prefs(context)
+        if (cfg.proactiveEnabled && prevChg == true && !vitals.isCharging && hour in 5..11) {
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            if (p.getString(KEY_LAST_UNPLUG_BRIEF_DAY, "") != today) {
+                p.edit().putString(KEY_LAST_UNPLUG_BRIEF_DAY, today).apply()
+                DiagnosticLog.log("COMPANION", "Morning unplug detected -> daily briefing")
+                return "Morning! " + QuickCommands.buildDailyBriefing(context)
+            }
+        }
+
+        if (!cfg.proactiveEnabled || FocusManager.isActive(context) || isQuietTime(context) || JarvisSession.isRunning) return null
         if (isMusicPlayingLoud(context)) return null
 
         // 1. Break Guardian
@@ -206,9 +231,6 @@ object CompanionEngine {
         }
 
         // 2. Focus / Night Context Auto-Switcher offer
-        val vitals = PhoneVitalsMonitor.read(context)
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val p = prefs(context)
         if ((hour >= 22 || hour <= 2) && vitals.isCharging && (now - p.getLong(KEY_LAST_NIGHT_OFFER, 0L)) > 4 * 3600_000L) {
             p.edit().putLong(KEY_LAST_NIGHT_OFFER, now).apply()
             return "Plugged in for the night — say 'night mode' if you want DND, dim screen, and quiet volume."
