@@ -156,6 +156,11 @@ object QuickCommands {
 
         // Personality Tone switcher ($0, instant)
         when (norm) {
+            "friend mode", "best friend", "be my friend", "be human", "human mode", "chill mode" -> {
+                val m = LocalMemoryStore(context)
+                m.saveConfig(m.loadConfig().copy(personalityTone = "friend"))
+                return "Say less. Best friend mode is on — now what's good?"
+            }
             "be witty", "witty mode" -> {
                 val m = LocalMemoryStore(context)
                 m.saveConfig(m.loadConfig().copy(personalityTone = "witty"))

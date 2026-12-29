@@ -416,7 +416,12 @@ class VoiceEngine(private val context: Context) {
             .replace("'", "&apos;")
         val prosody = "<prosody rate='$rateAttr' pitch='$pitchAttr'>$escaped</prosody>"
         val ssml = if (style.isNotEmpty()) {
-            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='$locale'><voice name='$voiceName'><mstts:express-as style='$style'>$prosody</mstts:express-as></voice></speak>"
+            val deg = when (tone.lowercase()) {
+                "friend" -> "1.3"
+                "witty" -> "1.2"
+                else -> "1.0"
+            }
+            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='$locale'><voice name='$voiceName'><mstts:express-as style='$style' styledegree='$deg'>$prosody</mstts:express-as></voice></speak>"
         } else {
             "<speak version='1.0' xml:lang='$locale'><voice name='$voiceName'>$prosody</voice></speak>"
         }

@@ -44,8 +44,8 @@ object AppToneOverrides {
 
     fun setOverride(context: Context, appOrPkg: String, tone: String): Pair<Boolean, String> {
         val cleanTone = tone.trim().lowercase()
-        if (cleanTone !in setOf("witty", "warm", "tactical", "short", "default", "clear")) {
-            return false to "Tone must be witty, warm, tactical, short, or clear."
+        if (cleanTone !in setOf("witty", "warm", "tactical", "short", "friend", "default", "clear")) {
+            return false to "Tone must be friend, witty, warm, tactical, short, or clear."
         }
         val key = resolveKey(appOrPkg)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -101,6 +101,7 @@ object AppToneOverrides {
 
     /** Maps personality tone -> Azure SSML mstts:express-as style name. */
     fun toAzureStyle(tone: String): String = when (tone.lowercase()) {
+        "friend" -> "friendly"
         "witty" -> "cheerful"
         "warm" -> "friendly"
         "tactical" -> "newscast-formal"

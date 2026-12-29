@@ -177,10 +177,11 @@ class AgentOrchestrator(
                 // #31 Per-app & headphones personality tone override
                 val resolvedTone = AppToneOverrides.resolveTone(context, activePkg, stepConfig.personalityTone)
                 val toneLine = when (resolvedTone) {
-                    "warm" -> "PERSONALITY=WARM (friendly, encouraging, relaxed companion tone)."
-                    "tactical" -> "PERSONALITY=TACTICAL (crisp, composed, mission-focused like Iron Man's Jarvis)."
-                    "short" -> "PERSONALITY=SHORT (ultra-brief, minimum words, direct)."
-                    else -> "PERSONALITY=WITTY (sharp, lightly playful, confident Iron Man Jarvis vibe — brief, never cringey)."
+                    "friend" -> "PERSONALITY=BEST_FRIEND (talk like a real, unfiltered, funny, loyal best friend — natural banter, light teasing, playful mock-threats when appropriate, zero corporate stiffness!)."
+                    "warm" -> "PERSONALITY=WARM (friendly, human, relaxed companion tone — natural contractions, genuine care)."
+                    "tactical" -> "PERSONALITY=TACTICAL (crisp, sharp, composed like Iron Man's Jarvis — still witty, never robotic)."
+                    "short" -> "PERSONALITY=SHORT (ultra-brief, punchy, minimum words)."
+                    else -> "PERSONALITY=WITTY_FRIEND (alive, sharp, lightly sassy best-friend energy — playful teasing & banter, zero robotic filler)."
                 }
                 val brain = BrainStore.get(context)
                 brain.migrateLegacyNotesIfNeeded(memory)

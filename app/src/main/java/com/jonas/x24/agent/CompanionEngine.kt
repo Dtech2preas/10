@@ -29,6 +29,13 @@ object CompanionEngine {
     private const val KEY_LAST_HEADSET = "last_headset_prompt"
     private const val KEY_LAST_NIGHT_OFFER = "last_night_offer"
     private const val KEY_LAST_UNPLUG_BRIEF_DAY = "last_unplug_brief_day"
+    private const val KEY_LAST_FRIEND_SPARK = "last_friend_spark_ms"
+    private const val KEY_LAST_MIDNIGHT_ROAST = "last_midnight_roast_ms"
+    private const val KEY_LAST_BATT_ROAST = "last_batt_roast_ms"
+    private const val KEY_LAST_HEAT_ROAST = "last_heat_roast_ms"
+    private const val KEY_LAST_SCROLL_ROAST = "last_scroll_roast_ms"
+    private const val KEY_LAST_CODE_CHECK = "last_code_check_ms"
+    private const val KEY_LAST_VIBE_DAY = "last_vibe_day"
     @Volatile private var wasCharging: Boolean? = null
 
     private val IGNORED_COPILOT_PKGS = setOf(
@@ -230,10 +237,13 @@ object CompanionEngine {
             VibeEngine.checkBreakGuardian(context, pkg, label, contSecs)?.let { return it }
         }
 
-        // 2. Focus / Night Context Auto-Switcher offer
+        // 2. Spontaneous Human Friend Check-Ins (natural banter + auto-listens on '?')
+        maybeFriendMoment(context, pkg, label, vitals, hour, now, p)?.let { return it }
+
+        // 2b. Focus / Night Context Auto-Switcher offer
         if ((hour >= 22 || hour <= 2) && vitals.isCharging && (now - p.getLong(KEY_LAST_NIGHT_OFFER, 0L)) > 4 * 3600_000L) {
             p.edit().putLong(KEY_LAST_NIGHT_OFFER, now).apply()
-            return "Plugged in for the night — say 'night mode' if you want DND, dim screen, and quiet volume."
+            return "Plugged in for the night — say 'night mode' if you want DND, dim screen, and quiet volume?"
         }
 
         // 3. Co-Pilot Screen Companion (off / subtle / active / chatty)
@@ -344,6 +354,81 @@ object CompanionEngine {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Generates spontaneous, human, playful friend check-ins so Jarvis feels genuinely alive
+     * instead of sitting silent like a robot. Every line ends with '?' so the mic opens cleanly
+     * for a real back-and-forth chat!
+     */
+    private fun maybeFriendMoment(
+        context: Context,
+        pkg: String,
+        label: String,
+        vitals: PhoneVitals,
+        hour: Int,
+        now: Long,
+        p: android.content.SharedPreferences
+    ): String? {
+        // Respect global spacing so it feels like a friend dropping by, never spam
+        if ((now - p.getLong(KEY_LAST_FRIEND_SPARK, 0L)) < 25 * 60_000L) return null
+        val contSecs = if (lastAppEnterMs > 0L) (now - lastAppEnterMs) / 1000L else 0L
+        val idleSinceUser = now - JarvisSession.lastInteractionAt
+        if (idleSinceUser < 5 * 60_000L) return null
+
+        val msg: String? = when {
+            // After midnight — friendly sleep check / playful threat!
+            hour in 0..4 && (now - p.getLong(KEY_LAST_MIDNIGHT_ROAST, 0L)) > 55 * 60_000L -> {
+                p.edit().putLong(KEY_LAST_MIDNIGHT_ROAST, now).apply()
+                listOf(
+                    "Yo, it's past midnight — don't you think you should get some rest?",
+                    "Still awake at this hour? You do know I can dim this screen to pitch black if I want to, right?",
+                    "Late night grind again? Tell me honestly, are we finishing something epic or just stalling sleep?"
+                ).random()
+            }
+            // Hot phone playful roast
+            vitals.tempCelsius >= 41.0f && (now - p.getLong(KEY_LAST_HEAT_ROAST, 0L)) > 35 * 60_000L -> {
+                p.edit().putLong(KEY_LAST_HEAT_ROAST, now).apply()
+                String.format(
+                    java.util.Locale.US,
+                    "Your phone's at %.1f°C — basically a pocket stove right now. Wanna give it five minutes before we cook it?",
+                    vitals.tempCelsius
+                )
+            }
+            // Low battery stubbornness tease
+            vitals.batteryPercent in 1..15 && !vitals.isCharging && (now - p.getLong(KEY_LAST_BATT_ROAST, 0L)) > 35 * 60_000L -> {
+                p.edit().putLong(KEY_LAST_BATT_ROAST, now).apply()
+                "Only ${vitals.batteryPercent}% left and still dodging the charger? Bold move — want battery saver on before I shut myself down?"
+            }
+            // Long coding marathon in Termux
+            pkg == TermuxBridge.TERMUX_PACKAGE && contSecs >= 45 * 60L && (now - p.getLong(KEY_LAST_CODE_CHECK, 0L)) > 90 * 60_000L -> {
+                p.edit().putLong(KEY_LAST_CODE_CHECK, now).apply()
+                "Easy there, boss — 45 minutes straight in Termux. Need water, music, or a stretch?"
+            }
+            // Doomscroll check-in (TikTok/Instagram/YouTube/Reddit)
+            contSecs >= 35 * 60L && (pkg.contains("youtube") || pkg.contains("instagram") || pkg.contains("tiktok") || pkg.contains("musically") || pkg.contains("reddit")) &&
+                (now - p.getLong(KEY_LAST_SCROLL_ROAST, 0L)) > 90 * 60_000L -> {
+                p.edit().putLong(KEY_LAST_SCROLL_ROAST, now).apply()
+                "35 minutes on $label — blink twice if the algorithm has you hostage. Wanna pivot to something else?"
+            }
+            // Early morning hustle check (05:00-07:00)
+            hour in 5..7 && (now - p.getLong(KEY_LAST_VIBE_DAY, 0L)) > 16 * 3600_000L -> {
+                p.edit().putLong(KEY_LAST_VIBE_DAY, now).apply()
+                "Up early today! Either you're locked in or you never slept — which one is it?"
+            }
+            // Once-a-day casual afternoon vibe check
+            hour in 13..18 && idleSinceUser > 25 * 60_000L && (now - p.getLong(KEY_LAST_VIBE_DAY, 0L)) > 16 * 3600_000L -> {
+                p.edit().putLong(KEY_LAST_VIBE_DAY, now).apply()
+                "Quick vibe check — how's the day going so far?"
+            }
+            else -> null
+        }
+
+        if (msg != null) {
+            p.edit().putLong(KEY_LAST_FRIEND_SPARK, now).apply()
+            DiagnosticLog.log("FRIEND", "Spontaneous banter: $msg")
+        }
+        return msg
     }
 
     private fun resolveAppLabel(context: Context, pkg: String): String {

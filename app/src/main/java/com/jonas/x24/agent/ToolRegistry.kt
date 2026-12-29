@@ -1348,8 +1348,8 @@ class ToolRegistry(
             }
 
             "set_personality" -> {
-                val tone = call.getString("tone", "witty").lowercase()
-                    .takeIf { it in setOf("witty", "warm", "tactical", "short") } ?: "witty"
+                val tone = call.getString("tone", "friend").lowercase()
+                    .takeIf { it in setOf("friend", "witty", "warm", "tactical", "short") } ?: "friend"
                 memory.saveConfig(memory.loadConfig().copy(personalityTone = tone))
                 ToolResult(call.id, call.name, true, "Personality tone set to $tone.")
             }
