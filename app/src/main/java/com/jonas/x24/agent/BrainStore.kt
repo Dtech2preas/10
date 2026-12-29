@@ -415,7 +415,11 @@ class BrainStore private constructor(context: Context) :
             Triple(
                 "com.dtech.quizzes",
                 "D-TECH QUIZZES",
-                "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true) and scroll DOWN to reveal explanations, options, and answer values."
+                "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true). " +
+                    "CAREFUL MATH: Always double-check calculations (e.g. log3(27)=3, NOT 2!) before tapping an option. " +
+                    "TAP VERIFICATION: Tap the answer button first and verify it succeeded BEFORE tapping Next Question! " +
+                    "NEVER rely blindly on stale next_question coordinates — if next_question misses or isn't visible, call scroll(DOWN) then read_screen(full=true)! " +
+                    "Keep moving smoothly through every question until Quiz Completed appears — NEVER stop idle mid-quiz!"
             ),
             Triple(
                 "com.google.android.apps.messaging",
@@ -1082,7 +1086,7 @@ class BrainStore private constructor(context: Context) :
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
-        private const val CURRENT_PLAYBOOK_VER = 6
+        private const val CURRENT_PLAYBOOK_VER = 7
 
         const val DEFAULT_AGY_STATUS_RULE =
             "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."

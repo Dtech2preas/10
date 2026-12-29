@@ -224,19 +224,19 @@ class MainActivity : AppCompatActivity(), AgentListener {
                     setText("")
                 }
                 val etIdle = EditText(this).apply {
-                    hint = "Auto-continue after idle seconds (default 30)"
+                    hint = "Auto-continue after idle seconds (default 10)"
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    setText("30")
+                    setText("10")
                 }
                 layout.addView(etTitle)
                 layout.addView(etIdle)
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Start Continuous Goal")
-                    .setMessage("Jarvis will stay on this task and automatically send \"continue\" whenever idle until marked finished.")
+                    .setMessage("Jarvis will stay actively reactive and auto-wake every ~10s whenever idle until marked finished.")
                     .setView(layout)
                     .setPositiveButton("Start") { _, _ ->
                         val title = etTitle.text.toString().trim().ifEmpty { "Keep going until finished" }
-                        val secs = etIdle.text.toString().trim().toIntOrNull() ?: 30
+                        val secs = etIdle.text.toString().trim().toIntOrNull() ?: 10
                         com.jonas.x24.agent.GoalManager.startGoal(this, title, secs, "continue")
                         JarvisSession.submitUserPrompt("goal: $title")
                         syncChips()

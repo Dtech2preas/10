@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "4.2.2-jarvis",
+  "version": "4.2.3-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "v4.2.2 log fixes: plain agy_start support (never falls back to jarvis or forwards 'run agy'), STT watermarks/termex aliases, always recall identity/preference Brain facts newest-first, brain_update tool to supersede stale facts, Messages/Dialer playbooks, block ADB commands inside Termux, and Termux paste settle delay.",
+  "current_goal": "v4.2.3 Always-Alive Reactive Goal Engine: 10s default idle timeout + 3s watchdog + 35s stuck-turn recovery + rolling 6-action ledger on wake, batch short-circuit when tap fails before next/submit, D-TECH QUIZZES math/scroll playbook v7, and instant <2s Cloudflare curl speed test rule.",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.2.2-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.2.3-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.2.2-signed.apk",
-  "updated_at": "2026-12-29T02:02:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.2.3-signed.apk",
+  "updated_at": "2026-12-29T09:22:00Z"
 }

@@ -824,14 +824,14 @@ class ToolRegistry(
             // --- Continuous Goal Engine (auto-sends "continue" when idle until finished) ---
             "start_goal" -> {
                 val title = call.getString("title").ifBlank { call.getString("goal") }
-                val idleSecs = call.getInt("idle_seconds", 30).coerceIn(10, 600)
+                val idleSecs = call.getInt("idle_seconds", 10).coerceIn(5, 600)
                 val nudge = call.getString("nudge_text", "continue").ifBlank { "continue" }
                 val state = GoalManager.startGoal(context, title, idleSecs, nudge)
                 ToolResult(
                     call.id,
                     call.name,
                     true,
-                    "Goal active: \"${state.title}\" (will auto-send \"${state.nudgeText}\" after ${state.idleTimeoutSecs}s idle until complete_goal is called)."
+                    "Goal active: \"${state.title}\" (reactive 3s watchdog will auto-wake with recent action ledger after ${state.idleTimeoutSecs}s idle until complete_goal is called)."
                 )
             }
 

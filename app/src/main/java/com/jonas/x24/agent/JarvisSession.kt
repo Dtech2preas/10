@@ -172,26 +172,37 @@ object JarvisSession : AgentListener {
         val tick = object : Runnable {
             override fun run() {
                 try {
-                    if (GoalManager.shouldNudge(appCtx, isRunning) && !voice.isSpeaking()) {
+                    if (GoalManager.shouldNudge(appCtx, isRunning)) {
                         val wasStuckRunning = isRunning
                         val g = GoalManager.recordNudge(appCtx)
+                        val wakePrompt = GoalManager.buildWakePrompt(appCtx)
                         if (wasStuckRunning) {
-                            DiagnosticLog.log("GOAL", "Watchdog: active turn stuck with no progress -> cancelling and waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})")
+                            DiagnosticLog.log("GOAL", "Watchdog: active turn stuck with no progress -> cancelling and waking (nudge #${g.nudgeCount})")
                             cancelRun()
                         } else {
                             DiagnosticLog.log(
                                 "GOAL",
-                                "Idle ${g.idleTimeoutSecs}s -> auto-waking with \"${g.nudgeText}\" (nudge #${g.nudgeCount})"
+                                "Idle ${g.idleTimeoutSecs}s -> auto-waking with live action ledger (nudge #${g.nudgeCount})"
                             )
                         }
-                        submitUserPrompt(g.nudgeText)
+                        // Never block wake indefinitely behind slow TTS!
+                        if (!voice.isSpeaking() || wasStuckRunning) {
+                            submitUserPrompt(wakePrompt)
+                        } else {
+                            DiagnosticLog.log("GOAL", "Waiting briefly for TTS to finish before waking (nudge #${g.nudgeCount})")
+                            goalHandler.postDelayed({
+                                if (GoalManager.load(appCtx).active && !isRunning) {
+                                    submitUserPrompt(wakePrompt)
+                                }
+                            }, 2_500L)
+                        }
                     }
                 } catch (_: Exception) {
                 }
-                goalHandler.postDelayed(this, 5_000L)
+                goalHandler.postDelayed(this, 3_000L)
             }
         }
-        goalHandler.postDelayed(tick, 5_000L)
+        goalHandler.postDelayed(tick, 3_000L)
     }
 
     fun addUiListener(listener: AgentListener) {

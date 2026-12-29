@@ -268,7 +268,8 @@ class AgentOrchestrator(
                 // and NEVER let it sit idle under an active continuous Goal!
                 val activeGoal = GoalManager.load(context).active
                 val asksUser = response.expectReply || response.reply.trimEnd().endsWith("?")
-                val looksLikeGhostAction = ghostNudgeCount < 2 &&
+                val maxGhostNudges = if (activeGoal) 3 else 2
+                val looksLikeGhostAction = ghostNudgeCount < maxGhostNudges &&
                     step < maxSteps &&
                     response.toolCalls.isEmpty() &&
                     !asksUser &&
@@ -323,8 +324,23 @@ class AgentOrchestrator(
                 val userAskedOpenTermux = userText.contains("open termux", true) ||
                     userText.contains("show termux", true) ||
                     userText.contains("launch termux", true)
+                var priorTapFailed = false
                 for (call in response.toolCalls) {
                     currentCoroutineContext().ensureActive()
+                    // Short-circuit: if an earlier tap in this batch FAILED (e.g. missed quiz answer option),
+                    // NEVER blindly click next_question / submit / send afterwards!
+                    val isAdvancingAction = call.name == "tap_learned_control" && call.getString("action").lowercase().let {
+                        it.contains("next") || it.contains("submit") || it.contains("send") || it.contains("finish")
+                    } || call.name == "tap_element" && call.getString("expect_label").lowercase().let {
+                        it.contains("next") || it.contains("submit") || it.contains("send") || it.contains("finish")
+                    } || call.name == "tap_text" && call.getString("text").lowercase().let {
+                        it.contains("next") || it.contains("submit") || it.contains("send") || it.contains("finish")
+                    }
+                    if (priorTapFailed && isAdvancingAction) {
+                        DiagnosticLog.log("AGENT", "Skipped ${call.name} (${call.args}) because prior tap in batch FAILED!")
+                        resultSummary.append("[${call.name} SKIPPED]: Aborted advancing because the previous tap in this batch failed — read_screen / retry the failed selection first!\n")
+                        continue
+                    }
                     // Skip redundant open_app("com.dtech.ourmusic") when a headless music_* tool is in the same batch!
                     if (batchHasHeadlessMusic && call.name == "open_app") {
                         val n = call.getString("name").lowercase()
@@ -366,9 +382,12 @@ class AgentOrchestrator(
 
                     val toolStart = System.currentTimeMillis()
                     val res = tools.execute(call)
+                    if (!res.ok && call.name in setOf("tap_element", "tap_text", "tap_sequence", "tap_coords")) {
+                        priorTapFailed = true
+                    }
                     if (call.name == "agy_send" && res.ok) lastToolWasAgySend = true
                     if (call.name == "agy_read_output" || call.name == "agy_stop") lastToolWasAgySend = false
-                    GoalManager.markProgress(context)
+                    GoalManager.recordAction(context, activePkg, call.name, res.output.take(90), res.ok)
                     val toolMs = System.currentTimeMillis() - toolStart
                     DiagnosticLog.log(
                         if (call.name.contains("termux")) "TERMUX" else "TOOL",
