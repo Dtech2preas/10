@@ -286,6 +286,48 @@ object JarvisSession : AgentListener {
                     postLocalAssistantMessage("Exited Agy session mode.", speakIfEnabled = true)
                     return
                 }
+                // Default "run agy" (no specific session named) -> ALWAYS launch plain Termux with --dangerously-skip-permissions!
+                val normAgyPlain = lowerAgy
+                    .replace(Regex("\\b(a g y|aggie|antigravity|anti gravity|auntie gravity)\\b"), "agy")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (normAgyPlain in setOf("run agy", "open agy", "start agy", "launch agy", "open termux agy", "run plain agy", "agy")) {
+                    DiagnosticLog.log("AGY", "Plain 'run agy' -> launching agy --dangerously-skip-permissions in new Termux tab")
+                    cancelPendingAgyMemo()
+                    if (isRunning) orchestrator.cancelActiveRun(stopService = false)
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    scope.launch {
+                        val cfg = memory.loadConfig()
+                        memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
+                        com.jonas.x24.services.x24AccessibilityService.setRealtimeMode(true)
+                        GoalManager.startGoal(
+                            ctx,
+                            "Supervise plain agy session",
+                            idleTimeoutSecs = 90,
+                            nudgeText = "continue supervising plain agy session"
+                        )
+                        GoalManager.setActiveAgySession(ctx, "plain")
+                        val tBridge = TermuxBridge(ctx)
+                        tBridge.openTermux()
+                        kotlinx.coroutines.delay(550)
+                        tBridge.runCommand(
+                            "agy_plain",
+                            "echo '=== AGY (skip permissions) ==='; agy --dangerously-skip-permissions",
+                            workDir = TermuxBridge.TERMUX_HOME,
+                            background = false,
+                            sessionAction = TermuxBridge.SESSION_ACTION_SWITCH_NEW
+                        )
+                        postLocalAssistantMessage("Opened plain agy with --dangerously-skip-permissions. Ready for your instructions.", speakIfEnabled = false)
+                        if (memory.loadConfig().voiceOut) {
+                            onSpeak("Opened agy. Ready.", true)
+                        } else {
+                            triggerAutoListen(false)
+                        }
+                    }
+                    return
+                }
+
                 val shortAgyMap = mapOf(
                     "j" to "jarvis",
                     "jay" to "jarvis",

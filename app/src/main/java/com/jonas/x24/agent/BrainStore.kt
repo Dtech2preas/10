@@ -375,10 +375,13 @@ class BrainStore private constructor(context: Context) :
         val prevVer = prefs.getInt(KEY_PLAYBOOK_VER, 1)
         val termuxRules = "CRITICAL: Termux renders a custom canvas (terminal_view), NOT an Android EditText! " +
             "NEVER call input_text, press_enter, or tap_element on terminal_view, and NEVER tell the user to tap the terminal. " +
-            "To RUN a command: call run_termux {\"command\":\"...\",\"background\":true} (returns stdout/stderr/exit_code, 90s timeout — preferred!) or background:false to show visibly inside Termux. " +
-            "To PASTE/TYPE text onto the prompt WITHOUT pressing Enter: call termux_type {\"text\":\"...\",\"execute\":false}. " +
-            "THINK BACKWARDS (AUTO-INSTALL): When a command fails with exit_code 127 / 'command not found' / missing tool and CONFIRM_MODE=AUTO, DO NOT stop and ask — automatically install it (e.g. pkg install -y speedtest-cli && speedtest-cli) and finish the user's goal! " +
-            "LONG TASKS: For installs, builds, or speedtests in Termux, feel free to turn on set_realtime_mode(true) and start_goal so you stay active until the output is complete — NEVER stop early saying 'I'll let it finish'!"
+            "BASH vs AGY (VERY IMPORTANT!): " +
+            "• To RUN a shell command (ls, git, pkg, python, gh, speedtest): call run_termux {\"command\":\"...\",\"background\":true} (silent, 90s timeout, returns stdout/stderr/exit_code). " +
+            "• When launching plain agy (no specific session requested), ALWAYS run: agy --dangerously-skip-permissions (never bare 'agy' so permission prompts never block!). " +
+            "• STT ALIASES: User speech often transcribes 'agy' as 'antigravity', 'auntie gravity', 'anti gravity', 'a g y', or 'aggie'; and 'repo' as 'ripple'/'report'. Treat them as agy/repo! " +
+            "• TALKING TO AGY (when agy is open or user says 'tell antigravity/agy to ...'): NEVER run natural language through run_termux or termux_type(execute=true)! ALWAYS call agy_send {\"name\":\"plain\" (or session name),\"message\":\"...\"} then agy_read_output {\"name\":\"...\",\"wait_seconds\":90}. " +
+            "• THINK BACKWARDS (AUTO-INSTALL): When a command fails with exit_code 127 / 'command not found' and CONFIRM_MODE=AUTO, install the missing package automatically (e.g. pkg install -y speedtest-cli && speedtest-cli) and finish the goal! " +
+            "• LONG TASKS: For installs, builds, speedtests, or agy supervision, turn ON set_realtime_mode(true) and start_goal — NEVER stop early saying 'I'll let it finish'!"
         val defaults = listOf(
             Triple("com.termux", "Termux", termuxRules),
             Triple(
@@ -1069,7 +1072,7 @@ class BrainStore private constructor(context: Context) :
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
-        private const val CURRENT_PLAYBOOK_VER = 4
+        private const val CURRENT_PLAYBOOK_VER = 5
 
         const val DEFAULT_AGY_STATUS_RULE =
             "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."

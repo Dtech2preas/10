@@ -1156,21 +1156,28 @@ class x24AccessibilityService : AccessibilityService() {
      * and matches "Paste" case-insensitively across all interactive windows.
      */
     fun pasteMenuInTermux(): Boolean {
+        // 1. If user has PASTE in Termux extra-keys row, tap it directly (instant, zero long-press!)
+        if (clickNodeByTextAnyWindow("PASTE") || clickNodeByTextAnyWindow("Paste")) {
+            DiagnosticLog.log("KEY", "pasteMenuInTermux hit existing Paste button")
+            return true
+        }
         val dm = resources.displayMetrics
         val spots = listOf(
             0.82f to 0.22f,
             0.50f to 0.22f,
+            0.25f to 0.22f,
             0.50f to 0.16f,
-            0.50f to 0.30f
+            0.50f to 0.30f,
+            0.50f to 0.42f
         )
         for ((fx, fy) in spots) {
             longClick(dm.widthPixels * fx, dm.heightPixels * fy)
-            try { Thread.sleep(620L) } catch (_: InterruptedException) {}
+            try { Thread.sleep(680L) } catch (_: InterruptedException) {}
             if (clickNodeByTextAnyWindow("Paste") || clickNodeByTextAnyWindow("PASTE")) {
                 DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste via spot ($fx,$fy)")
                 return true
             }
-            try { Thread.sleep(320L) } catch (_: InterruptedException) {}
+            try { Thread.sleep(360L) } catch (_: InterruptedException) {}
             if (clickNodeByTextAnyWindow("Paste") || clickNodeByTextAnyWindow("PASTE")) {
                 DiagnosticLog.log("KEY", "pasteMenuInTermux hit Paste retry via spot ($fx,$fy)")
                 return true

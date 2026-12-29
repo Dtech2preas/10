@@ -491,6 +491,15 @@ class AgentClient(private val context: Context? = null) {
                         if (resp.code == 429 && context != null) {
                             GoalManager.pauseBackoff(context, 60, "HTTP 429 rate-limit/spend cap")
                         }
+                        if (resp.code == 400 && (errMsg.contains("content management policy", true) || errMsg.contains("content filter", true))) {
+                            DiagnosticLog.log("REQ", "Azure content filter blocked prompt/output — returning clean fallback")
+                            return AgentApiResponse(
+                                reply = "Azure's safety filter blocked that page's raw text. Let me summarize using a cleaner source or Reader Mode instead.",
+                                toolCalls = emptyList(),
+                                done = true,
+                                rawError = "Azure content filter"
+                            )
+                        }
                         if (resp.code == 400) {
                             if (errMsg.contains("reasoning_effort", true) && !effectiveSkipReasoning) {
                                 azureNoReasoningModels.add(model)

@@ -113,7 +113,12 @@ object WebAgentEngine {
 
     private fun normalizeUrl(raw: String): String {
         val t = raw.trim()
-        return if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
+        return when {
+            t.startsWith("https://", ignoreCase = true) -> t
+            // Android 15 blocks cleartext http:// by default — auto-upgrade to https://
+            t.startsWith("http://", ignoreCase = true) -> "https://" + t.substring(7)
+            else -> "https://$t"
+        }
     }
 
     private suspend fun ensureInjected(context: Context, wv: WebView) {

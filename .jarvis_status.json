@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "4.2.0-jarvis",
+  "version": "4.2.1-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Mega Upgrade v4.2.0: Implemented 30 roadmap items (#1-#31 except #11) across Smart Web Agent v3, Azure SSE/SSML/Cache/Barge-In, WorkManager/Boot/Throttle/Backup, Termux/agy Polish & Macros, Chess FEN Parser & Auto-Stop, and full Daily Life & Dashboard suite.",
+  "current_goal": "v4.2.1 log fixes: always launch plain agy with --dangerously-skip-permissions, bash vs agy playbook + STT aliases (antigravity/auntie gravity), plain agy_send support, Termux foreground guard & extra-key PASTE, Search-First/Ask-Never headless web rule, http->https auto-upgrade, and Azure content-filter fallback.",
   "next_steps": [
-    "Wait for CI build to succeed, verify APK Sig Block 42, and download ~/storage/downloads/Jarvis-v4.2.0-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.2.1-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.2.0-signed.apk",
-  "updated_at": "2026-12-29T01:12:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.2.1-signed.apk",
+  "updated_at": "2026-12-29T01:30:00Z"
 }

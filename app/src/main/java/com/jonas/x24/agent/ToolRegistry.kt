@@ -322,15 +322,17 @@ class ToolRegistry(
             }
 
             "run_termux" -> {
-                val command = call.getString("command")
+                val rawCmd = call.getString("command")
+                val command = enforceAgySkipPermissions(rawCmd)
                 val workDir = call.getString("workdir", TermuxBridge.TERMUX_HOME)
                 val bg = if (call.args.has("background")) call.getBoolean("background", true) else true
                 termux.runCommand(call.id, command, workDir, bg)
             }
 
             "termux_type" -> {
-                val text = call.getString("text")
+                val rawText = call.getString("text")
                 val execute = call.getBoolean("execute", false)
+                val text = if (execute) enforceAgySkipPermissions(rawText) else rawText
                 if (text.isBlank() && text.contains("\n")) {
                     // Model passed "\n" just to press Enter in Termux!
                     if (access != null && pressTermuxEnterWithWake(access)) {
@@ -481,23 +483,24 @@ class ToolRegistry(
                 val name = call.getString("name")
                 val msg = call.getString("message")
                 val includeRule = if (call.args.has("include_status_rule")) call.getBoolean("include_status_rule", true) else true
-                val s = BrainStore.get(context).findAgySession(name)
-                if (s == null) {
-                    ToolResult(call.id, call.name, false, "No agy session named \"$name\".")
-                } else if (msg.isBlank()) {
+                val s = if (name.isBlank() || name.lowercase() in setOf("plain", "current", "default", "agy")) null else BrainStore.get(context).findAgySession(name)
+                val sessionLabel = s?.name ?: "plain"
+                if (msg.isBlank()) {
                     ToolResult(call.id, call.name, false, "Missing 'message' for agy_send.")
                 } else if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility is OFF — cannot paste into plain Termux.")
                 } else {
-                    val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "${s.repoPath}/.jarvis_status.json" })
-                    val fullMsg = if (includeRule) "$msg\n\n[STATUS UPDATE RULE: $rule]" else msg
+                    val fullMsg = if (includeRule && s != null) {
+                        val rule = s.autoUpdateRule.replace("{STATUS_JSON}", s.statusJsonPath.ifBlank { "${s.repoPath}/.jarvis_status.json" })
+                        "$msg\n\n[STATUS UPDATE RULE: $rule]"
+                    } else msg
                     if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
                         termux.openTermux()
-                        delay(800)
+                        delay(900)
                     }
                     val sigBefore = access.getScreenSignature()
                     commands.clipboardSet(fullMsg)
-                    delay(150)
+                    delay(180)
                     val pasted = access.pasteMenuInTermux()
                     if (!pasted) {
                         ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux.")
@@ -508,13 +511,13 @@ class ToolRegistry(
                         val sigAfter = access.getScreenSignature()
                         val changed = sigBefore.isBlank() || sigAfter.isBlank() || sigBefore != sigAfter
                         if (sent && changed) {
-                            ToolResult(call.id, call.name, true, "Pasted, pressed Enter, and verified screen updated for agy session '${s.name}'! Now call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to watch its reply.")
+                            ToolResult(call.id, call.name, true, "Pasted, pressed Enter, and verified screen updated for agy session '$sessionLabel'! Now call agy_read_output {\"name\":\"$sessionLabel\",\"wait_seconds\":90} to watch its reply.")
                         } else if (sent) {
                             // Try one more Enter hit just in case the first only dismissed a highlight
                             delay(250)
                             pressTermuxEnterWithWake(access)
                             delay(600)
-                            ToolResult(call.id, call.name, true, "Pasted & pressed Enter twice into '${s.name}'. Call agy_read_output {\"name\":\"${s.name}\",\"wait_seconds\":90} to check if agy started responding.")
+                            ToolResult(call.id, call.name, true, "Pasted & pressed Enter twice into '$sessionLabel'. Call agy_read_output {\"name\":\"$sessionLabel\",\"wait_seconds\":90} to check if agy started responding.")
                         } else {
                             ToolResult(call.id, call.name, false, "Pasted into Termux prompt, BUT Enter failed even after waking keyboard! Call press_enter or ask user to tap Enter.")
                         }
@@ -523,14 +526,26 @@ class ToolRegistry(
             }
 
             "agy_read_output" -> {
-                val name = call.getString("name")
+                val name = call.getString("name").ifBlank { "plain" }
                 val waitSecs = call.getInt("wait_seconds", 60).coerceIn(0, 180)
                 if (access == null) {
                     ToolResult(call.id, call.name, false, "Accessibility is OFF — cannot read live Termux output.")
                 } else {
                     if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
                         termux.openTermux()
-                        delay(500)
+                        var waited = 0
+                        while (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE && waited < 2400) {
+                            delay(300)
+                            waited += 300
+                        }
+                    }
+                    if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
+                        return ToolResult(
+                            call.id,
+                            call.name,
+                            false,
+                            "Termux is not in the foreground (saw ${access.getCurrentPackageName()}). Call open_termux and retry agy_read_output."
+                        )
                     }
                     // TRUE REAL-TIME tail watching on FULL untruncated terminal_view (not 90-char UI label!)
                     val initialRaw = access.getRawTerminalText(4500)
@@ -1475,6 +1490,19 @@ class ToolRegistry(
                 (t.startsWith("> ") && (t.contains("STATUS UPDATE RULE") || t.length > 65))
         }.joinToString("\n")
         return cleaned.replace(Regex("\\[STATUS UPDATE RULE:[^\\]]*]"), "").trim()
+    }
+
+    /** Always appends --dangerously-skip-permissions when launching agy (unless --help/--version or already set). */
+    private fun enforceAgySkipPermissions(rawCmd: String): String {
+        val t = rawCmd.trim()
+        val isAgyLaunch = Regex("(^|&&\\s*|;\\s*)agy(\\s+.*)?$").containsMatchIn(t)
+        if (!isAgyLaunch) return rawCmd
+        if (t.contains("--dangerously-skip-permissions") || t.contains("--help") || t.contains("--version") || t.contains(" -h")) {
+            return rawCmd
+        }
+        return Regex("(^|&&\\s*|;\\s*)agy(?=\\s|$)").replace(t) { m ->
+            "${m.groupValues[1]}agy --dangerously-skip-permissions"
+        }
     }
 
     /**
