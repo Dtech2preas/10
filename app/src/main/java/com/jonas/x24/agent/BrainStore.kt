@@ -418,6 +418,16 @@ class BrainStore private constructor(context: Context) :
                 "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true) and scroll DOWN to reveal explanations, options, and answer values."
             ),
             Triple(
+                "com.google.android.apps.messaging",
+                "Messages",
+                "Google Messages often returns '(No readable UI nodes)' via Accessibility. Whenever Messages looks empty or you need the latest SMS (OTP, data balance, bank alert), IMMEDIATELY call read_notifications {} FIRST instead of looping take_screenshot()!"
+            ),
+            Triple(
+                "com.google.android.dialer",
+                "Phone",
+                "For USSD codes like *100#, tap the Keypad button then use tap_sequence([\"*\",\"1\",\"0\",\"0\",\"#\"], gap_ms=120) and tap the Call button. After dialing a balance USSD, check read_notifications {} for the incoming carrier SMS!"
+            ),
+            Triple(
                 "com.android.chrome",
                 "Chrome",
                 "Use tap_element/tap_text on address bar + input_text + press_enter to navigate, or open_url directly! " +
@@ -819,19 +829,19 @@ class BrainStore private constructor(context: Context) :
             }
         }
 
-        // 2. Top relevant facts (max 6)
+        // 2. Top relevant facts (max 8; always include identity, preference, user, core — newest first!)
         val topFacts = listFacts(200)
             .map { f ->
                 val sc = scoreMatch("${f.category} ${f.tags} ${f.content}", keywords, activePkg, f.tags)
                 f to sc
             }
-            .sortedWith(compareByDescending<Pair<BrainFact, Int>> { it.second }.thenByDescending { it.first.updatedAt })
-            .filter { it.second > 0 || it.first.category in setOf("user", "core") }
-            .take(6)
+            .filter { it.second > 0 || it.first.category in setOf("user", "core", "identity", "preference") }
+            .sortedWith(compareByDescending<Pair<BrainFact, Int>> { it.first.category in setOf("identity", "user") }.thenByDescending { it.first.updatedAt }.thenByDescending { it.second })
+            .take(8)
             .map { it.first }
         if (topFacts.isNotEmpty()) {
-            sb.append("RELEVANT_FACTS:\n")
-            topFacts.forEach { f -> sb.append("• [${f.category}] ${f.content}\n") }
+            sb.append("RELEVANT_FACTS (newest overrides older!):\n")
+            topFacts.forEach { f -> sb.append("• #${f.id} [${f.category}] ${f.content}\n") }
         }
 
         // 3. Top relevant recipes (max 3)
@@ -1072,7 +1082,7 @@ class BrainStore private constructor(context: Context) :
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
-        private const val CURRENT_PLAYBOOK_VER = 5
+        private const val CURRENT_PLAYBOOK_VER = 6
 
         const val DEFAULT_AGY_STATUS_RULE =
             "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."

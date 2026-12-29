@@ -288,10 +288,18 @@ object JarvisSession : AgentListener {
                 }
                 // Default "run agy" (no specific session named) -> ALWAYS launch plain Termux with --dangerously-skip-permissions!
                 val normAgyPlain = lowerAgy
-                    .replace(Regex("\\b(a g y|aggie|antigravity|anti gravity|auntie gravity)\\b"), "agy")
+                    .replace(Regex("\\b(a\\s*g\\s*y|aggie|antigravity|anti\\s*gravity|auntie\\s*gravity)\\b"), "agy")
+                    .replace(Regex("\\b(watermarks|termarks|termex|teenux)\\b"), "termux")
                     .replace(Regex("\\s+"), " ")
                     .trim()
-                if (normAgyPlain in setOf("run agy", "open agy", "start agy", "launch agy", "open termux agy", "run plain agy", "agy")) {
+                val wantsPlainAgy = normAgyPlain in setOf(
+                    "run agy", "open agy", "start agy", "launch agy",
+                    "open termux agy", "run plain agy", "agy",
+                    "open termux and run agy", "open termux n run agy",
+                    "open a new termux and run agy", "open a new tab and run agy",
+                    "new termux and run agy", "open a new termux run agy"
+                ) || (Regex("^open (?:a )?(?:new )?(?:termux|tab).*\\brun agy$").matches(normAgyPlain))
+                if (wantsPlainAgy) {
                     DiagnosticLog.log("AGY", "Plain 'run agy' -> launching agy --dangerously-skip-permissions in new Termux tab")
                     cancelPendingAgyMemo()
                     if (isRunning) orchestrator.cancelActiveRun(stopService = false)

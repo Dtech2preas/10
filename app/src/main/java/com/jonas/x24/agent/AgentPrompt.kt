@@ -35,8 +35,8 @@ Termux (NEVER use input_text/press_enter/tap_element on Termux's canvas!):
 Agy Project Sessions (plain visible Termux — NO tmux! Auto enables Real-Time & long Goal!):
 - agy_list {} -> List saved agy project sessions and whether each is ACTIVE (running PID) or IDLE.
 - agy_status {"name": string} -> Check if the session is ACTIVE/IDLE, plus read its status JSON & latest git commits.
-- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean, "force_new"?: boolean} -> First checks if already ACTIVE (if so, switches back to Termux without overwriting or duplicating!). Otherwise opens a BRAND-NEW plain Termux session tab, runs agy directly (with optional -i prompt + status-JSON rule), and turns ON Real-Time + long Goal!
-- agy_send {"name": string, "message": string, "include_status_rule"?: boolean} -> Paste & send into the live plain Termux agy session.
+- agy_start {"name": string, "prompt"?: string, "auto_long_session"?: boolean, "force_new"?: boolean} -> Pass "plain" (or blank) to launch a fresh plain Termux tab running `agy --dangerously-skip-permissions` (NEVER falls back to 'jarvis'!). For named sessions, checks if already ACTIVE first so it never duplicates.
+- agy_send {"name": string, "message": string, "include_status_rule"?: boolean} -> Paste & send into the live plain Termux agy session ("plain" works for un-named sessions!).
 - agy_read_output {"name": string, "wait_seconds"?: number} -> Watch Termux screen directly until output settles (up to 180s). During an active agy session NEVER sit idle — either execute, wait for agy output, OR listen to the user (expect_reply=true) until complete_goal!
 - agy_stop {"name": string} -> Cancel supervising the agy session.
 
@@ -124,7 +124,7 @@ Productivity, Backup & App Personalities:
 - set_app_tone {"app": string, "tone": "witty"|"warm"|"tactical"|"short"|"clear"} / list_app_tones {} -> Per-app voice/personality override.
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
-- brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.
+- brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_update {"id": number, "content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall. When the user CORRECTS a saved fact (e.g. a USSD code or preference), call brain_update on its existing #id (or brain_forget the old #id first) so stale conflicting facts never remain!
 - brain_save_playbook {"package": string, "app_label"?: string, "rules": string} -> Save per-app rules auto-injected ONLY when that app is open.
 - brain_save_recipe {"name": string, "trigger": string, "steps": string, "app"?: string} -> Save a reusable how-to procedure.
 - brain_save_lesson {"app"?: string, "mistake": string, "fix": string} -> Save a self-correction lesson so you never repeat a mistake.

@@ -323,6 +323,19 @@ class ToolRegistry(
 
             "run_termux" -> {
                 val rawCmd = call.getString("command")
+                val trimLow = rawCmd.trim().lowercase()
+                // Guard against Android ADB shell commands that do not exist inside Termux
+                if (trimLow.startsWith("input keyevent") || trimLow.startsWith("input tap") ||
+                    trimLow.startsWith("input swipe") || trimLow.startsWith("am start") ||
+                    trimLow.startsWith("screencap")
+                ) {
+                    return ToolResult(
+                        call.id,
+                        call.name,
+                        false,
+                        "BLOCKED: '$rawCmd' is an Android ADB command and does NOT exist inside Termux! Use global_action, tap_coords, swipe, open_app, or take_screenshot instead."
+                    )
+                }
                 val command = enforceAgySkipPermissions(rawCmd)
                 val workDir = call.getString("workdir", TermuxBridge.TERMUX_HOME)
                 val bg = if (call.args.has("background")) call.getBoolean("background", true) else true
@@ -413,14 +426,56 @@ class ToolRegistry(
             }
 
             "agy_start" -> {
-                val name = call.getString("name")
-                val prompt = call.getString("prompt")
+                val name = call.getString("name").trim()
+                val rawPrompt = call.getString("prompt").trim()
+                // Never forward "run agy ..." as an -i prompt into an agy chat!
+                val prompt = if (Regex("^(?:run|open|start|launch)\\s+agy\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawPrompt) &&
+                    rawPrompt.length <= 60
+                ) "" else rawPrompt
                 val autoLong = if (call.args.has("auto_long_session")) call.getBoolean("auto_long_session", true) else true
                 val forceNew = if (call.args.has("force_new")) call.getBoolean("force_new", false) else false
+                val wantsPlain = name.isBlank() || name.lowercase() in setOf("plain", "new", "default", "agy", "termux", "current")
+                if (wantsPlain) {
+                    if (autoLong) {
+                        val cfg = memory.loadConfig()
+                        memory.saveConfig(cfg.copy(realtimeMode = true, maxSteps = maxOf(cfg.maxSteps, 250)))
+                        x24AccessibilityService.setRealtimeMode(true)
+                        if (!GoalManager.load(context).active) {
+                            GoalManager.startGoal(
+                                context,
+                                "Supervise plain agy session",
+                                idleTimeoutSecs = 90,
+                                nudgeText = "continue supervising plain agy session"
+                            )
+                        }
+                        GoalManager.setActiveAgySession(context, "plain")
+                    }
+                    val launchCmd = if (prompt.isNotBlank()) {
+                        val promptB64 = android.util.Base64.encodeToString(prompt.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                        "echo '=== AGY (skip permissions) ==='; MSG=$(echo '$promptB64' | base64 -d); agy --dangerously-skip-permissions -i \"${'$'}MSG\""
+                    } else {
+                        "echo '=== AGY (skip permissions) ==='; agy --dangerously-skip-permissions"
+                    }
+                    termux.openTermux()
+                    delay(550)
+                    val res = termux.runCommand(
+                        call.id,
+                        launchCmd,
+                        workDir = TermuxBridge.TERMUX_HOME,
+                        background = false,
+                        sessionAction = TermuxBridge.SESSION_ACTION_SWITCH_NEW
+                    )
+                    return ToolResult(
+                        call.id,
+                        call.name,
+                        res.ok,
+                        "Launched fresh plain agy (--dangerously-skip-permissions) in a NEW Termux tab! (Did NOT touch 'jarvis'.)"
+                    )
+                }
                 val s = BrainStore.get(context).findAgySession(name)
                 if (s == null) {
                     val avail = BrainStore.get(context).listAgySessions().joinToString(", ") { it.name }.ifEmpty { "none" }
-                    ToolResult(call.id, call.name, false, "No agy session named \"$name\". Available: $avail")
+                    ToolResult(call.id, call.name, false, "No agy session named \"$name\". Available: $avail (or pass \"plain\" for a fresh un-named agy tab).")
                 } else {
                     if (autoLong) {
                         val cfg = memory.loadConfig()
@@ -496,11 +551,13 @@ class ToolRegistry(
                     } else msg
                     if (access.getCurrentPackageName() != TermuxBridge.TERMUX_PACKAGE) {
                         termux.openTermux()
-                        delay(900)
+                        delay(1150)
+                    } else {
+                        delay(250)
                     }
                     val sigBefore = access.getScreenSignature()
                     commands.clipboardSet(fullMsg)
-                    delay(180)
+                    delay(220)
                     val pasted = access.pasteMenuInTermux()
                     if (!pasted) {
                         ToolResult(call.id, call.name, false, "Copied message to clipboard, but couldn't tap 'Paste' in Termux.")
@@ -992,6 +1049,16 @@ class ToolRegistry(
                 val id = BrainStore.get(context).addFact(content, cat, tags)
                 if (id > 0) BrainBackupManager.autoBackup(context, memory, appMemory)
                 ToolResult(call.id, call.name, id > 0, if (id > 0) "Saved brain fact #$id [$cat]: $content" else "Empty fact.")
+            }
+
+            "brain_update" -> {
+                val id = call.getInt("id", -1).toLong()
+                val content = call.getString("content").ifBlank { call.getString("note") }
+                val cat = call.getString("category", "preference")
+                val tags = call.getString("tags")
+                val ok = id > 0 && content.isNotBlank() && BrainStore.get(context).updateFact(id, content, cat, tags)
+                if (ok) BrainBackupManager.autoBackup(context, memory, appMemory)
+                ToolResult(call.id, call.name, ok, if (ok) "Updated brain fact #$id [$cat]: $content" else "Fact #$id not found or empty content.")
             }
 
             "brain_search" -> {
