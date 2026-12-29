@@ -403,14 +403,48 @@ class BrainStore private constructor(context: Context) :
                 "com.chess",
                 "Chess",
                 "Always enable set_realtime_mode {\"enabled\":true} for live games (turn OFF when done). " +
-                    "For EVERY move, use tap_sequence([\"Piece on sq\", \"target sq\"]) — NEVER tap an empty destination square alone! " +
-                    "Verify the move appeared in [Post-tap diff] / whiteMoveText BEFORE claiming it is on the board. " +
-                    "Call wait_for_change {\"timeout_seconds\":60,\"ignore_clocks\":true} after a verified move."
+                    "COLOR LOCK: Memorize which color the user assigned you (White or Black) and NEVER move the opponent's pieces! " +
+                    "Check whiteMoveText vs blackMoveText to verify whose turn it is before moving. " +
+                    "For EVERY move, use tap_sequence([\"Piece on sq\", \"target sq\"]) — tap source piece then destination square (works for captures too!). " +
+                    "Verify the new move appeared in [Post-tap diff] / move list BEFORE claiming it succeeded. " +
+                    "If waiting for the opponent's turn, ALWAYS call wait_for_change {\"timeout_seconds\":60,\"ignore_clocks\":true} ($0 while waiting) — NEVER return done=true with tools=[] while the game Goal is active!"
             ),
             Triple(
                 "com.dtech.quizzes",
                 "D-TECH QUIZZES",
-                "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true) and scroll DOWN to reveal explanations and answer values."
+                "Screenshots may appear black (WebView/FLAG_SECURE); rely on read_screen(full=true) and scroll DOWN to reveal explanations, options, and answer values."
+            ),
+            Triple(
+                "com.android.chrome",
+                "Chrome",
+                "Use tap_element/tap_text on address bar + input_text + press_enter to navigate, or open_url directly! " +
+                    "Dismiss cookie/accept popups cleanly. NEVER tap suspicious download/ad banners. " +
+                    "For long articles, read visible text and summarize concisely (2-3 sentences) instead of dumping raw HTML/UI lists. " +
+                    "On forms, fill inputs one field at a time and ask before final payment/submission."
+            ),
+            Triple(
+                "com.whatsapp",
+                "WhatsApp",
+                "For quick replies, prefer notification triage/reply_notification. " +
+                    "Inside WhatsApp: tap the chat by contact name, verify the header matches the intended recipient, type with input_text, and ALWAYS confirm before tapping Send if CONFIRM_MODE=ASK. Never send messages to the wrong group/contact."
+            ),
+            Triple(
+                "com.google.android.youtube",
+                "YouTube",
+                "Search via top Search icon or search_app(\"youtube\", query). Tap \"Skip\" / \"Skip Ad\" when visible. " +
+                    "Use media_control or player buttons for pause/resume/seek. Do NOT loop wait_for_change while a video is simply playing."
+            ),
+            Triple(
+                "com.linkedin.android",
+                "LinkedIn",
+                "Skip promoted/ad cards when scrolling the feed. To check the user's own posts, tap profile avatar -> View profile -> scroll to Activity. " +
+                    "To draft a post, tap 'Create a post' and enter text — ALWAYS let the user review before tapping Post/Publish!"
+            ),
+            Triple(
+                "com.android.settings",
+                "Android Settings",
+                "Prefer open_settings(panel) tool directly instead of scrolling the main Settings list. " +
+                    "Toggle switches cleanly by tap_element/tap_text and verify the new ON/OFF state in [Post-tap diff]."
             )
         )
         for ((pkg, label, rules) in defaults) {
@@ -420,7 +454,7 @@ class BrainStore private constructor(context: Context) :
                 put("rules", rules)
                 put("updated_at", now)
             }
-            val strategy = if (prevVer < CURRENT_PLAYBOOK_VER && (pkg == "com.termux" || pkg == "com.dtech.ourmusic")) {
+            val strategy = if (prevVer < CURRENT_PLAYBOOK_VER) {
                 SQLiteDatabase.CONFLICT_REPLACE
             } else {
                 SQLiteDatabase.CONFLICT_IGNORE
@@ -1035,7 +1069,7 @@ class BrainStore private constructor(context: Context) :
         private const val META_PREFS = "jarvis_brain_meta"
         private const val KEY_MIGRATED_NOTES = "migrated_legacy_notes_v1"
         private const val KEY_PLAYBOOK_VER = "default_playbook_ver"
-        private const val CURRENT_PLAYBOOK_VER = 3
+        private const val CURRENT_PLAYBOOK_VER = 4
 
         const val DEFAULT_AGY_STATUS_RULE =
             "After every commit, build, or milestone, update {STATUS_JSON} with JSON keys: project, version, latest_commit, ci_status, current_goal, next_steps, known_bugs, apk_path, updated_at."

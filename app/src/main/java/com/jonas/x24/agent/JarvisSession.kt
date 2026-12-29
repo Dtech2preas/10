@@ -170,7 +170,7 @@ object JarvisSession : AgentListener {
         val tick = object : Runnable {
             override fun run() {
                 try {
-                    if (GoalManager.shouldNudge(appCtx, isRunning)) {
+                    if (GoalManager.shouldNudge(appCtx, isRunning) && !voice.isSpeaking()) {
                         val wasStuckRunning = isRunning
                         val g = GoalManager.recordNudge(appCtx)
                         if (wasStuckRunning) {
@@ -408,6 +408,10 @@ object JarvisSession : AgentListener {
                         val secs = Regex("(\\d+)").find(lower)?.groupValues?.get(1).orEmpty()
                         "seek_relative" to "-$secs"
                     }
+                    lower in setOf("play next song", "play the next song", "play next track", "play the next track", "next track", "next song", "skip song") ->
+                        "next" to ""
+                    lower in setOf("play previous song", "play the previous song", "play last song", "previous song", "previous track") ->
+                        "previous" to ""
                     lower in setOf("play my favorites", "play favorites", "play favourites", "play liked songs", "play liked tracks", "shuffle my favorites", "shuffle favorites", "shuffle liked songs", "my favorites", "my liked songs") ||
                         Regex("^(?:play|put on|shuffle)\\s+(?:any|a|some|one)?\\s*(?:song|songs|music|track|tracks)?\\s*(?:in|from|of)?\\s*(?:my\\s+)?(?:favorites?|favourites?|liked\\s+(?:songs?|tracks?|music))$").matches(lower) ->
                         "play_favorites" to ""
@@ -451,7 +455,8 @@ object JarvisSession : AgentListener {
                         "artist_radio" to lower.replace(Regex("^(?:play|start)\\s+"), "").removeSuffix(" radio").trim()
                     Regex("^play\\s+(.+)\\s+(?:songs?|tracks?|music)$").matches(lower) &&
                         !lower.contains("favorite") && !lower.contains("favourite") && !lower.contains("liked") &&
-                        !lower.contains("offline") && !lower.contains("most played") && !lower.contains("top") ->
+                        !lower.contains("offline") && !lower.contains("most played") && !lower.contains("top") &&
+                        !Regex("^play\\s+(?:the\\s+)?(?:next|previous|last|other|another|random|first|same|this|that|a|an|some|any|my)\\s+").containsMatchIn(lower) ->
                         "artist_radio" to clean.replace(Regex("^play\\s+", RegexOption.IGNORE_CASE), "").replace(Regex("\\s+(?:songs?|tracks?|music)$", RegexOption.IGNORE_CASE), "").trim()
                     Regex("^(?:add|save)\\s+(?:this|this song|current song)?\\s*(?:to\\s+)?(?:my\\s+)?playlist\\s+(.+)$").matches(lower) ->
                         "add_to_playlist" to clean.replace(Regex("^(?:add|save)\\s+(?:this|this song|current song)?\\s*(?:to\\s+)?(?:my\\s+)?playlist\\s+", RegexOption.IGNORE_CASE), "").trim()

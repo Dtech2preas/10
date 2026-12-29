@@ -127,7 +127,7 @@ class ToolRegistry(
                             val (ok, msg) = when {
                                 item.isJsonPrimitive -> {
                                     val lbl = item.asString
-                                    val clicked = access.clickNodeByText(lbl)
+                                    val clicked = clickLabelOrSquare(access, lbl)
                                     clicked to (if (clicked) "Tapped \"$lbl\"" else "Label \"$lbl\" not found")
                                 }
                                 item.isJsonObject -> {
@@ -135,7 +135,7 @@ class ToolRegistry(
                                     when {
                                         obj.has("text") -> {
                                             val lbl = obj.get("text").asString
-                                            val clicked = access.clickNodeByText(lbl)
+                                            val clicked = clickLabelOrSquare(access, lbl)
                                             clicked to (if (clicked) "Tapped \"$lbl\"" else "Label \"$lbl\" not found")
                                         }
                                         obj.has("id") -> {
@@ -1306,8 +1306,62 @@ class ToolRegistry(
                 ToolResult(call.id, call.name, res.first, if (res.first) "Set a $cycles-cycle alarm for %02d:%02d.".format(h, min) else res.second)
             }
 
+            // --- Built-in Smart Web Agent (Shadow-DOM + stable selectors + verifier, shared cookies!) ---
+            "web_open" -> {
+                val url = call.getString("url")
+                val visible = call.getBoolean("visible", false)
+                if (url.isBlank()) ToolResult(call.id, call.name, false, "Missing 'url'.")
+                else if (visible) ToolResult(call.id, call.name, true, WebAgentEngine.openVisible(context, url))
+                else ToolResult(call.id, call.name, true, WebAgentEngine.openAndInspect(context, url))
+            }
+
+            "web_read" -> ToolResult(call.id, call.name, true, WebAgentEngine.readCurrent(context, call.getString("url")))
+
+            "web_act" -> {
+                val target = call.getString("target")
+                val action = call.getString("action", "click")
+                val value = call.getString("value")
+                if (target.isBlank()) ToolResult(call.id, call.name, false, "Missing 'target' selector or visible text.")
+                else ToolResult(call.id, call.name, true, WebAgentEngine.act(context, target, action, value))
+            }
+
+            "web_extract" -> {
+                val pts = call.args.get("points")?.toString() ?: "[]"
+                ToolResult(call.id, call.name, true, WebAgentEngine.extractPoints(context, call.getString("url"), pts))
+            }
+
+            "web_verify" -> {
+                val okKw = call.args.get("success_keywords")?.toString() ?: "[]"
+                val failKw = call.args.get("failure_keywords")?.toString() ?: "[]"
+                ToolResult(call.id, call.name, true, WebAgentEngine.verify(context, okKw, failKw))
+            }
+
+            "web_watch" -> {
+                val url = call.getString("url").ifBlank { WebAgentEngine.lastUrl }
+                if (url.isBlank()) ToolResult(call.id, call.name, false, "Missing 'url' to watch.")
+                else ToolResult(call.id, call.name, true, WebAgentEngine.addWatch(context, url, call.getString("label")))
+            }
+
+            "web_unwatch" -> ToolResult(call.id, call.name, true, WebAgentEngine.removeWatch(context, call.getString("url")))
+
+            "web_show" -> ToolResult(call.id, call.name, true, WebAgentEngine.openVisible(context, call.getString("url")))
+
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
+    }
+
+    private fun clickLabelOrSquare(access: x24AccessibilityService, label: String): Boolean {
+        if (access.clickNodeByText(label)) return true
+        // Smart Chess fallback: if "a7, empty" or "Black Pawn on e7" missed (e.g. capture/piece changed),
+        // match the visible node on that exact square ("a7, ..." or "... on a7")!
+        val sqMatch = Regex("\\b([a-h][1-8])\\b").find(label.lowercase()) ?: return false
+        val sq = sqMatch.groupValues[1]
+        val snap = access.getLastSnapshot() ?: return false
+        val el = snap.elements.firstOrNull { e ->
+            val l = e.label.lowercase()
+            l.startsWith("$sq,") || l.endsWith("on $sq") || l.contains(" $sq,")
+        } ?: return false
+        return access.tapElementById(el.id).first
     }
 
     /**

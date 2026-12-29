@@ -93,6 +93,15 @@ class HelpActivity : AppCompatActivity() {
             )
         ),
         HelpSection(
+            "Smart Web Agent (Headless WebView + Shared Cookies)",
+            listOf(
+                "• Ask naturally: \"check [site] for [info]\", \"fill out this form\", \"pull the status from [url]\".",
+                "• Runs invisibly in the background via Shadow-DOM piercing, stable CSS selectors, and page-state verifier.",
+                "• Automatically pauses & opens visibly for logins, CAPTCHAs, or form review (cookies stay saved!).",
+                "• \"watch [url] for changes\" / \"stop watching [url]\" — $0 background webpage update alerts."
+            )
+        ),
+        HelpSection(
             "Termux & Agy Project Sessions",
             listOf(
                 "• \"RUN J\" (jarvis), \"RUN T\" (test), \"RUN QA\" / \"RUN Q&A\" / \"open qna\" (quiz n api).",

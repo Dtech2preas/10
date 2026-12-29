@@ -232,12 +232,12 @@ class AgentOrchestrator(
                     !asksUser &&
                     response.rawError == null &&
                     !ghostFalsePositiveRegex.containsMatchIn(response.reply) &&
-                    (ghostActionRegex.containsMatchIn(response.reply) || (!response.done && activeGoal))
+                    (ghostActionRegex.containsMatchIn(response.reply) || activeGoal)
 
                 if (looksLikeGhostAction) {
                     ghostNudgeCount++
                     val nudgeReason = if (activeGoal && !ghostActionRegex.containsMatchIn(response.reply)) {
-                        "SYSTEM: Your continuous Goal is STILL ACTIVE, but you returned empty tool_calls. Emit the next actual tool_call NOW with done=false, or call complete_goal ONLY if genuinely finished."
+                        "SYSTEM: Your continuous Goal is STILL ACTIVE, so do NOT stop with tools=[] (even if waiting!). Emit the actual next tool_call NOW with done=false (e.g. wait_for_change if waiting for an opponent's turn, or tap_sequence to move), or call complete_goal ONLY if genuinely finished."
                     } else {
                         "SYSTEM: You claimed to act, wait, or move (\"${response.reply.take(120)}\"), but returned empty tool_calls! NEVER say without executing. Emit the actual tool_calls NOW with done=false (e.g. tap_sequence, open_app, read_screen, or wait_for_change), or state honestly if finished/blocked."
                     }

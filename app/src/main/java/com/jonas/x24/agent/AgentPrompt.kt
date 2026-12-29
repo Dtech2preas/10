@@ -97,6 +97,14 @@ Device & utilities:
 - get_weather {"refresh"?: boolean} / get_schedule {"tomorrow"?: boolean} -> Live weather & calendar.
 - start_focus {"minutes": number, "label"?: string} / stop_focus {} / get_missed_calls {} -> Focus DND + catch-up & missed calls list.
 - save_expense {"amount": number, "item": string} / get_expenses {"days"?: number} / save_link {"url": string, "note"?: string} / find_links {"query"?: string} / set_sleep_cycle_alarm {"cycles": number}
+Smart Web Agent (headless WebView w/ Shadow-DOM + shared cookies — prefer over Chrome for reading/checking portals & forms!):
+- web_open {"url": string, "visible"?: boolean} -> Load URL headlessly & return compact text + inputs + stable CSS selectors (or visible=true to show).
+- web_read {"url"?: string} -> Inspect current/named page.
+- web_act {"target": string, "action": "click"|"fill"|"submit", "value"?: string} -> Click or fill across Shadow DOMs (never password fields!).
+- web_extract {"url"?: string, "points": [{"label": string, "selector": string, "pattern"?: string}]} -> Extract exact labeled DOM values.
+- web_verify {"success_keywords"?: string[], "failure_keywords"?: string[]} -> Check ready/loading/login/challenge/rate_limit.
+- web_watch {"url": string, "label"?: string} / web_unwatch {"url"?: string} -> Standing $0 webpage change watcher.
+- web_show {"url"?: string} -> Show page visibly so user can sign in, solve CAPTCHA, or review a form (cookies persist!).
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
 - brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.

@@ -292,6 +292,12 @@ class x24AccessibilityService : AccessibilityService() {
                         com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(ctx)
                     }
                 }
+                // Standing $0 webpage change watchers (every ~15m)
+                if (companionTickCount % 10 == 0 && !com.jonas.x24.agent.JarvisSession.isRunning) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.jonas.x24.agent.WebAgentEngine.maybeCheckWatches(ctx)?.let { deliverProactiveHint(it) }
+                    }
+                }
                 // Optional 'chatty' Co-Pilot AI screen comment
                 val cfg = com.jonas.x24.agent.LocalMemoryStore(ctx).loadConfig()
                 if (cfg.copilotMode.equals("chatty", true) && !com.jonas.x24.agent.JarvisSession.isRunning) {

@@ -289,7 +289,7 @@ object CompanionEngine {
         val mem = LocalMemoryStore(context)
         val cfg = mem.loadConfig()
         if (!cfg.proactiveEnabled || cfg.copilotMode.lowercase() != "chatty" || !cfg.isConfigured()) return null
-        if (FocusManager.isActive(context) || isQuietTime(context) || isMusicPlayingLoud(context) || JarvisSession.isRunning) return null
+        if (FocusManager.isActive(context) || GoalManager.load(context).active || PhoneVitalsMonitor.isThermalUrgent(context) || isQuietTime(context) || isMusicPlayingLoud(context) || JarvisSession.isRunning) return null
         val access = x24AccessibilityService.instance ?: return null
         val pkg = access.getCurrentPackageName()
         if (pkg.isBlank() || pkg in IGNORED_COPILOT_PKGS || pkg.contains("launcher")) return null

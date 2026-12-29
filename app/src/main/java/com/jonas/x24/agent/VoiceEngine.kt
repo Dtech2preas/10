@@ -142,6 +142,9 @@ class VoiceEngine(private val context: Context) {
         }
     }
 
+    fun isSpeaking(): Boolean =
+        speakJob?.isActive == true || activeTrack != null || (try { androidTts?.isSpeaking == true } catch (_: Exception) { false })
+
     fun stop(releaseFocus: Boolean = true) {
         if (releaseFocus) abandonDuckFocus()
         pendingOnDone = null
