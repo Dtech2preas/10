@@ -117,7 +117,7 @@
     window.JarvisWebAgent = {
         inspect: function () {
             var state = detectState();
-            var rawText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim().slice(0, 3200);
+            var rawText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim().slice(0, 4200);
             var inputs = [];
             var inputEls = queryAllDeep("input:not([type='hidden']), textarea, select");
             for (var i = 0; i < inputEls.length && inputs.length < 20; i++) {
@@ -139,10 +139,16 @@
                 var el = actEls[j];
                 var txt = ((el.innerText || el.getAttribute("aria-label") || "") + "").replace(/\s+/g, " ").trim();
                 if (!txt || txt.length > 70) continue;
-                actions.push({ label: txt, selector: getStableSelector(el) });
+                var item = { label: txt, selector: getStableSelector(el) };
+                if (el.href && /^https?:\/\//i.test(el.href) && el.href.length <= 220) {
+                    item.href = el.href;
+                }
+                actions.push(item);
             }
             return JSON.stringify({
                 state: state,
+                readyState: document.readyState,
+                textLen: rawText.length,
                 title: document.title || "",
                 url: location.href,
                 text: rawText,

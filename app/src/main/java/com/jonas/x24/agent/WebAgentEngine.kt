@@ -15,6 +15,9 @@ import com.google.gson.reflect.TypeToken
 import com.jonas.x24.WebAgentActivity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -40,6 +43,7 @@ object WebAgentEngine {
     private const val KEY_LAST_WATCH_RUN = "last_web_watch_run"
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val webMutex = Mutex()
     private val gson = Gson()
     private var cachedJs: String? = null
     private var headlessWebView: WebView? = null
@@ -79,9 +83,35 @@ object WebAgentEngine {
     }
 
     private suspend fun ensureInjected(context: Context, wv: WebView) {
+        val ready = evalJs(wv, "typeof window.JarvisWebAgent === 'object' ? '1' : '0'")
+        if (ready == "1") return
         val js = loadAgentJs(context)
         if (js.isBlank()) return
         evalJs(wv, js)
+    }
+
+    /**
+     * Waits up to maxWaitMs after onPageFinished for JS-rendered SPAs / Google Search results
+     * to actually hydrate (`readyState === 'complete'` AND meaningful body text).
+     */
+    private suspend fun waitForHydratedInspect(context: Context, wv: WebView, maxWaitMs: Long = 4_500L): String {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        var bestRaw = ""
+        while (true) {
+            ensureInjected(context, wv)
+            val raw = evalJs(wv, "typeof window.JarvisWebAgent === 'object' ? window.JarvisWebAgent.inspect() : '{\"state\":\"loading\",\"textLen\":0}'")
+            bestRaw = raw
+            try {
+                val obj = JsonParser.parseString(raw).asJsonObject
+                val st = obj.get("state")?.asString.orEmpty()
+                val textLen = obj.get("textLen")?.asInt ?: 0
+                if (st in setOf("challenge", "login_required", "rate_limit")) return raw
+                if (st == "ready" && textLen >= 180) return raw
+            } catch (_: Exception) {
+            }
+            if (System.currentTimeMillis() >= deadline) return bestRaw
+            delay(350L)
+        }
     }
 
     private suspend fun evalJs(wv: WebView, script: String): String = withContext(Dispatchers.Main) {
@@ -136,60 +166,58 @@ object WebAgentEngine {
         return "Opened $clean in Jarvis Web Agent (cookies shared with background checks)."
     }
 
-    suspend fun openAndInspect(context: Context, url: String): String {
+    suspend fun openAndInspect(context: Context, url: String): String = webMutex.withLock {
         val (ok, info) = loadUrl(context, url)
-        if (!ok) return info
+        if (!ok) return@withLock info
         val wv = withContext(Dispatchers.Main) { getOrCreateWebView(context) }
-        ensureInjected(context, wv)
-        val raw = evalJs(wv, "window.JarvisWebAgent ? window.JarvisWebAgent.inspect() : '{\"state\":\"error\"}'")
-        return formatInspection(raw)
+        val raw = waitForHydratedInspect(context, wv)
+        formatInspection(raw)
     }
 
-    suspend fun readCurrent(context: Context, url: String = ""): String {
+    suspend fun readCurrent(context: Context, url: String = ""): String = webMutex.withLock {
         if (url.isNotBlank()) {
             val (ok, info) = loadUrl(context, url)
-            if (!ok) return info
+            if (!ok) return@withLock info
         }
         val wv = withContext(Dispatchers.Main) { headlessWebView }
-            ?: return "No active web page loaded. Call web_open first."
-        ensureInjected(context, wv)
-        return formatInspection(evalJs(wv, "window.JarvisWebAgent.inspect()"))
+            ?: return@withLock "No active web page loaded. Call web_open first."
+        formatInspection(waitForHydratedInspect(context, wv))
     }
 
-    suspend fun act(context: Context, target: String, action: String, value: String = ""): String {
+    suspend fun act(context: Context, target: String, action: String, value: String = ""): String = webMutex.withLock {
         val wv = withContext(Dispatchers.Main) { headlessWebView }
-            ?: return "No active web page loaded. Call web_open first."
+            ?: return@withLock "No active web page loaded. Call web_open first."
         ensureInjected(context, wv)
         val tJson = gson.toJson(target)
         val aJson = gson.toJson(action.lowercase())
         val vJson = gson.toJson(value)
         val raw = evalJs(wv, "window.JarvisWebAgent.act($tJson, $aJson, $vJson)")
-        return if (action.equals("click", true) || action.equals("submit", true)) {
-            kotlinx.coroutines.delay(1400L)
-            ensureInjected(context, wv)
-            val after = formatInspection(evalJs(wv, "window.JarvisWebAgent.inspect()"))
+        if (action.equals("click", true) || action.equals("submit", true)) {
+            delay(1200L)
+            val after = formatInspection(waitForHydratedInspect(context, wv, maxWaitMs = 3_500L))
             "Action: $raw\n\n$after"
         } else {
             raw
         }
     }
 
-    suspend fun extractPoints(context: Context, url: String, pointsJson: String): String {
+    suspend fun extractPoints(context: Context, url: String, pointsJson: String): String = webMutex.withLock {
         if (url.isNotBlank()) {
             val (ok, info) = loadUrl(context, url)
-            if (!ok) return info
+            if (!ok) return@withLock info
         }
         val wv = withContext(Dispatchers.Main) { headlessWebView }
-            ?: return "No active web page loaded. Call web_open first."
+            ?: return@withLock "No active web page loaded. Call web_open first."
+        waitForHydratedInspect(context, wv, maxWaitMs = 3_000L)
         ensureInjected(context, wv)
-        return evalJs(wv, "window.JarvisWebAgent.extractPoints($pointsJson)")
+        evalJs(wv, "window.JarvisWebAgent.extractPoints($pointsJson)")
     }
 
-    suspend fun verify(context: Context, successKwJson: String, failKwJson: String): String {
+    suspend fun verify(context: Context, successKwJson: String, failKwJson: String): String = webMutex.withLock {
         val wv = withContext(Dispatchers.Main) { headlessWebView }
-            ?: return "No active web page loaded."
+            ?: return@withLock "No active web page loaded."
         ensureInjected(context, wv)
-        return evalJs(wv, "window.JarvisWebAgent.verify($successKwJson, $failKwJson)")
+        evalJs(wv, "window.JarvisWebAgent.verify($successKwJson, $failKwJson)")
     }
 
     private fun formatInspection(rawJson: String): String {
@@ -198,9 +226,9 @@ object WebAgentEngine {
             val state = obj.get("state")?.asString.orEmpty()
             val title = obj.get("title")?.asString.orEmpty()
             val url = obj.get("url")?.asString.orEmpty()
-            val text = obj.get("text")?.asString.orEmpty().take(2400)
+            val text = obj.get("text")?.asString.orEmpty().take(3600)
             val inputs = obj.getAsJsonArray("inputs")?.toString().orEmpty().take(900)
-            val actions = obj.getAsJsonArray("actions")?.toString().orEmpty().take(1200)
+            val actions = obj.getAsJsonArray("actions")?.toString().orEmpty().take(2000)
             val alert = when (state) {
                 "challenge" -> "\n[CHALLENGE/CAPTCHA DETECTED — do NOT bypass! Call web_show so the user can complete it directly.]"
                 "login_required" -> "\n[LOGIN REQUIRED — call web_show so the user signs in directly; cookies will persist!]"
@@ -249,12 +277,12 @@ object WebAgentEngine {
         prefs(context).edit().putString(KEY_WATCHES, gson.toJson(list)).apply()
     }
 
-    suspend fun maybeCheckWatches(context: Context): String? {
+    suspend fun maybeCheckWatches(context: Context): String? = webMutex.withLock {
         val list = loadWatches(context).toMutableList()
-        if (list.isEmpty()) return null
+        if (list.isEmpty()) return@withLock null
         val p = prefs(context)
         val now = System.currentTimeMillis()
-        if ((now - p.getLong(KEY_LAST_WATCH_RUN, 0L)) < 15 * 60_000L) return null
+        if ((now - p.getLong(KEY_LAST_WATCH_RUN, 0L)) < 15 * 60_000L) return@withLock null
         p.edit().putLong(KEY_LAST_WATCH_RUN, now).apply()
 
         var changedMsg: String? = null
@@ -263,6 +291,7 @@ object WebAgentEngine {
             val (ok, _) = loadUrl(context, entry.url, timeoutMs = 15_000L)
             if (!ok) continue
             val wv = withContext(Dispatchers.Main) { headlessWebView } ?: continue
+            waitForHydratedInspect(context, wv, maxWaitMs = 3_000L)
             ensureInjected(context, wv)
             val raw = evalJs(wv, "window.JarvisWebAgent.textHash()")
             try {
@@ -278,7 +307,7 @@ object WebAgentEngine {
             }
         }
         saveWatches(context, list)
-        return changedMsg
+        changedMsg
     }
 
     fun destroy() {

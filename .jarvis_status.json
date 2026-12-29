@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "4.1.0-jarvis",
+  "version": "4.1.1-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "Bundle ALL discussed upgrades into one APK: Built-in Smart Web Agent (Shadow-DOM + stable selectors + verifier + shared-cookie WebAgentActivity + $0 web_watch), 5 v4.0.1 log fixes (music regex, Goal done=true enforcement, Chess square fallback, TTS speaking guard, quieter Chatty), and 9 specific per-app playbooks (v4).",
+  "current_goal": "Smart Web Agent v2: Mutex serialization (zero parallel clobber), 4.5s JS hydration polling (no more early '(loading)' on Google Search), href URLs in ACTIONS, and 3,600-char text extraction.",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.1.0-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.1.1-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.1.0-signed.apk",
-  "updated_at": "2026-12-29T00:32:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.1.1-signed.apk",
+  "updated_at": "2026-12-29T00:59:00Z"
 }
