@@ -109,6 +109,37 @@ object ReminderScheduler {
         saveAll(context, list)
     }
 
+    /** #13 Re-registers every upcoming reminder after reboot or app upgrade. */
+    fun rescheduleAll(context: Context): Int {
+        val now = System.currentTimeMillis()
+        val upcoming = loadAll(context).filter { it.triggerAtMs > now + 5_000L }
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        var count = 0
+        for (r in upcoming) {
+            val intent = Intent(context, ReminderReceiver::class.java).apply {
+                putExtra(ReminderReceiver.EXTRA_ID, r.id)
+                putExtra(ReminderReceiver.EXTRA_MESSAGE, r.message)
+            }
+            val pi = PendingIntent.getBroadcast(
+                context, r.id.hashCode(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.triggerAtMs, pi)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.triggerAtMs, pi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, r.triggerAtMs, pi)
+                }
+                count++
+            } catch (_: Exception) {
+            }
+        }
+        saveAll(context, upcoming)
+        return count
+    }
+
     fun listFormatted(context: Context): String {
         val now = System.currentTimeMillis()
         val active = loadAll(context).filter { it.triggerAtMs >= now - 60_000L }.sortedBy { it.triggerAtMs }

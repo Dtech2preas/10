@@ -52,6 +52,8 @@ object JarvisSession : AgentListener {
     @Volatile
     var onOverlayAutoListenRequested: ((forConfirmation: Boolean) -> Unit)? = null
 
+    fun requestAutoListen(forConfirmation: Boolean = false) = triggerAutoListen(forConfirmation)
+
     private fun triggerAutoListen(forConfirmation: Boolean) {
         val uiCb = onAutoListenRequested
         if (uiCb != null) {
@@ -316,6 +318,13 @@ object JarvisSession : AgentListener {
                     if (s != null) {
                         DiagnosticLog.log("AGY", "Fast plain Termux launch '${s.name}' (trigger='$clean')")
                         cancelPendingAgyMemo()
+                        // #17 Cleanly cancel any prior session watcher/loop before switching tabs!
+                        if (isRunning) orchestrator.cancelActiveRun(stopService = false)
+                        val prevAgy = GoalManager.getActiveAgySession(ctx)
+                        if (prevAgy.isNotBlank() && !prevAgy.equals(s.name, true)) {
+                            GoalManager.cancelGoal(ctx)
+                            GoalManager.clearActiveAgySession(ctx)
+                        }
                         items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
                         uiListeners.forEach { it.onAddItem(items.last()) }
                         scope.launch {
@@ -503,6 +512,22 @@ object JarvisSession : AgentListener {
                             // Graceful fallback to normal agent if older Music APK doesn't support bridge yet
                             DiagnosticLog.log("MUSIC", "Bridge failed (${res.message}) -> falling back to agent")
                             orchestrator.runTurn(clean, attachScreenshot = false, preloadedScreenshotBase64 = null)
+                        }
+                    }
+                    return
+                }
+
+                // #19 Voice Macro Chains ("morning dev", "end of day", "deep work")
+                val macro = MacroChains.find(ctx, clean)
+                if (macro != null) {
+                    DiagnosticLog.log("MACRO", "Running voice macro '${macro.name}' (${macro.steps.size} steps)")
+                    items.add(TimelineItem.UserMessage(UUID.randomUUID().toString(), clean, false))
+                    uiListeners.forEach { it.onAddItem(items.last()) }
+                    postLocalAssistantMessage("Running '${macro.name}': ${macro.steps.joinToString(" → ")}.", speakIfEnabled = true)
+                    scope.launch {
+                        macro.steps.forEachIndexed { idx, step ->
+                            if (idx > 0) kotlinx.coroutines.delay(900L)
+                            submitUserPrompt(step)
                         }
                     }
                     return

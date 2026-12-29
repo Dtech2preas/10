@@ -42,8 +42,10 @@ object WakeWordEngine {
                 .setKeywords(arrayOf(Porcupine.BuiltInKeyword.JARVIS))
                 .setSensitivity(0.6f)
                 .build(context.applicationContext) { _ ->
-                    if (!CallAssistant.isInCall && !CallAssistant.isRinging && !JarvisSession.isRunning) {
-                        DiagnosticLog.log("WAKE", "'Hey Jarvis' detected!")
+                    // #10 True barge-in: allow "Hey Jarvis" to interrupt TTS cleanly (only skip during calls!)
+                    if (!CallAssistant.isInCall && !CallAssistant.isRinging) {
+                        DiagnosticLog.log("WAKE", "'Hey Jarvis' detected (barge-in=${JarvisSession.voice.isSpeaking()})!")
+                        JarvisSession.voice.stop()
                         onWake()
                     }
                 }

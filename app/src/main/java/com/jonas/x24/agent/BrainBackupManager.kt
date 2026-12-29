@@ -52,6 +52,40 @@ object BrainBackupManager {
         }.start()
     }
 
+    /** #15 Weekly timestamped archive backup (keeps last 5 snapshots). */
+    fun maybeWeeklyBackup(context: Context, memory: LocalMemoryStore, appMemory: AppMemoryStore): Pair<Boolean, String>? {
+        val prefs = context.applicationContext.getSharedPreferences("jarvis_backup_sched", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("last_weekly_ms", 0L)
+        if ((now - last) < 7L * 24L * 3600_000L) return null
+        return exportTimestamped(context, memory, appMemory).also { (ok, _) ->
+            if (ok) prefs.edit().putLong("last_weekly_ms", now).apply()
+        }
+    }
+
+    fun exportTimestamped(
+        context: Context,
+        memory: LocalMemoryStore,
+        appMemory: AppMemoryStore
+    ): Pair<Boolean, String> {
+        val json = buildBackupJson(context, memory, appMemory)
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val name = "jarvis_brain_$stamp.json"
+        return try {
+            // Always keep rolling 5 snapshots in app-private storage (zero permission friction)
+            val dir = File(context.applicationContext.filesDir, "brain_backups").apply { mkdirs() }
+            File(dir, name).writeText(json, Charsets.UTF_8)
+            val old = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+            if (old.size > 5) old.drop(5).forEach { it.delete() }
+            // Also mirror latest file to Documents/Jarvis/jarvis_brain_backup.json
+            exportToPublicDocuments(context, memory, appMemory)
+            DiagnosticLog.log("MEM", "Weekly backup saved: $name")
+            true to "Saved backup $name (plus Documents/Jarvis/$BACKUP_FILENAME)."
+        } catch (e: Exception) {
+            false to "Weekly backup failed: ${e.message}"
+        }
+    }
+
     fun exportToPublicDocuments(
         context: Context,
         memory: LocalMemoryStore,

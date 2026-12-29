@@ -32,6 +32,7 @@ class AgySessionsActivity : AppCompatActivity() {
     private lateinit var appMemory: AppMemoryStore
     private lateinit var termux: TermuxBridge
     private lateinit var llItems: LinearLayout
+    private var activeConvMap: Map<String, List<String>> = emptyMap()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +51,23 @@ class AgySessionsActivity : AppCompatActivity() {
             showFastCmdDialog(null)
         }
         render()
+        refreshLiveStatuses()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshLiveStatuses()
+    }
+
+    /** #18 Polls live agy PIDs from Termux so each session card shows ACTIVE (PID) / IDLE. */
+    private fun refreshLiveStatuses() {
+        lifecycleScope.launch {
+            try {
+                activeConvMap = termux.listActiveAgyConvMap()
+                render()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun render() {
@@ -117,12 +135,30 @@ class AgySessionsActivity : AppCompatActivity() {
                 ).apply { bottomMargin = 16 }
                 setOnClickListener { showEditDialog(s) }
             }
-            card.addView(TextView(this).apply {
-                text = "${s.name}  (plain Termux)"
+            val cid = TermuxBridge.extractConversationId(s.command)
+            val pids = if (cid != null) activeConvMap[cid].orEmpty() else emptyList()
+            val isLive = pids.isNotEmpty()
+            val headerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            headerRow.addView(TextView(this).apply {
+                text = s.name
                 setTextColor(Color.parseColor("#22D3EE"))
                 textSize = 15f
                 setTypeface(null, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
+            // #18 Live status chip badge
+            headerRow.addView(TextView(this).apply {
+                text = if (isLive) "● ACTIVE (PID ${pids.first()})" else "○ IDLE"
+                setTextColor(Color.parseColor(if (isLive) "#10B981" else "#94A3B8"))
+                setBackgroundColor(Color.parseColor(if (isLive) "#064E3B" else "#1E293B"))
+                textSize = 11f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(16, 6, 16, 6)
+            })
+            card.addView(headerRow)
             if (s.description.isNotBlank()) {
                 card.addView(TextView(this).apply {
                     text = s.description
@@ -141,21 +177,74 @@ class AgySessionsActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
             }
             row.addView(MaterialButton(this).apply {
-                text = "Launch Live"
+                text = if (isLive) "Switch" else "Launch"
+                textSize = 11f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = 8
+                    marginEnd = 4
                 }
                 setOnClickListener { launchLive(s) }
             })
             row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = "Edit"
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = 8
+                text = "Git"
+                textSize = 11f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f).apply {
+                    marginStart = 4
+                    marginEnd = 4
                 }
-                setOnClickListener { showEditDialog(s) }
+                setOnClickListener { checkSessionGit(s) }
             })
+            row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "/usage"
+                textSize = 11f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply {
+                    marginStart = 4
+                    marginEnd = 4
+                }
+                setOnClickListener {
+                    com.jonas.x24.agent.JarvisSession.ensureInit(this@AgySessionsActivity)
+                    com.jonas.x24.agent.JarvisSession.submitUserPrompt("send /usage to agy session ${s.name}")
+                    finish()
+                }
+            })
+            if (isLive) {
+                row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = "Stop"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#F87171"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f).apply {
+                        marginStart = 4
+                    }
+                    setOnClickListener { stopSession(s, pids) }
+                })
+            }
             card.addView(row)
             llItems.addView(card)
+        }
+    }
+
+    private fun checkSessionGit(s: AgySession) {
+        val repo = s.repoPath.ifBlank { "~" }
+        lifecycleScope.launch {
+            val res = termux.runCommand("ui_git_${s.id}", "git -C '$repo' log -3 --oneline 2>&1 && git -C '$repo' status -s 2>&1 | head -n 10", background = true, timeoutMs = 15_000L)
+            AlertDialog.Builder(this@AgySessionsActivity)
+                .setTitle("Git Status: ${s.name}")
+                .setMessage(res.output.take(1500))
+                .setPositiveButton("OK", null)
+                .show()
+        }
+    }
+
+    private fun stopSession(s: AgySession, pids: List<String>) {
+        lifecycleScope.launch {
+            val pidList = pids.joinToString(" ")
+            termux.runCommand("ui_stop_${s.id}", "kill -TERM $pidList 2>/dev/null || true", background = true, timeoutMs = 8_000L)
+            if (GoalManager.getActiveAgySession(this@AgySessionsActivity).equals(s.name, true)) {
+                GoalManager.clearActiveAgySession(this@AgySessionsActivity)
+                GoalManager.cancelGoal(this@AgySessionsActivity)
+            }
+            Toast.makeText(this@AgySessionsActivity, "Sent stop signal to '${s.name}' (PID $pidList).", Toast.LENGTH_SHORT).show()
+            delay(800)
+            refreshLiveStatuses()
         }
     }
 

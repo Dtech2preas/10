@@ -44,6 +44,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Termux official RUN_COMMAND API (user must enable allow-external-apps=true in Termux) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
@@ -208,6 +209,16 @@
         <receiver
             android:name=".agent.ReminderReceiver"
             android:exported="false" />
+
+        <!-- Reboot-safe re-registration of reminders, daily WorkManager, and web watchers -->
+        <receiver
+            android:name=".agent.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Detects incoming phone calls for caller announce / voice answer / decline -->
         <receiver

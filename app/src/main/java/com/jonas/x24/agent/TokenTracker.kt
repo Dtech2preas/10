@@ -121,6 +121,22 @@ object TokenTracker {
     }
 
     @Synchronized
+    fun getTodayCost(context: Context): Double {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return if (prefs.getString(KEY_DAY, "") == dayKey()) {
+            prefs.getString(KEY_DAY_COST, "0")?.toDoubleOrNull() ?: 0.0
+        } else 0.0
+    }
+
+    @Synchronized
+    fun getMonthCost(context: Context): Double {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return if (prefs.getString(KEY_MONTH, "") == monthKey()) {
+            prefs.getString(KEY_MONTH_COST, "0")?.toDoubleOrNull() ?: 0.0
+        } else 0.0
+    }
+
+    @Synchronized
     fun reset(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }

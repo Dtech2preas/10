@@ -153,6 +153,20 @@ class AgentOrchestrator(
                     appMemory.formatForAppPrompt(activePkg)
                 } else ""
 
+                // #20 + #21 Dedicated Chess board state parser & auto game-over completion
+                val chessSnapshot = access?.getLastSnapshot()
+                val gameOverReason = ChessBoardParser.detectGameOver(chessSnapshot)
+                if (gameOverReason != null && stepConfig.realtimeMode) {
+                    memory.saveConfig(stepConfig.copy(realtimeMode = false))
+                    x24AccessibilityService.setRealtimeMode(false)
+                    if (GoalManager.load(context).active) {
+                        GoalManager.completeGoal(context, "Chess game ended: $gameOverReason")
+                    }
+                    DiagnosticLog.log("CHESS", "Auto-paused Real-Time & completed Goal (game over: $gameOverReason)")
+                }
+                val chessExtra = ChessBoardParser.formatForPrompt(chessSnapshot)
+                val effectiveScreenSummary = if (chessExtra.isNotEmpty()) "$screenSummary\n$chessExtra" else screenSummary
+
                 val goalPrompt = GoalManager.formatForPrompt(context)
                 val agyModePrompt = GoalManager.formatAgyModePrompt(context, activePkg)
                 val confirmModeLine = if (!stepConfig.confirmSensitive) {
@@ -160,7 +174,9 @@ class AgentOrchestrator(
                 } else {
                     "CONFIRM_MODE=ASK (confirm sensitive actions before running)."
                 }
-                val toneLine = when (stepConfig.personalityTone.lowercase()) {
+                // #31 Per-app & headphones personality tone override
+                val resolvedTone = AppToneOverrides.resolveTone(context, activePkg, stepConfig.personalityTone)
+                val toneLine = when (resolvedTone) {
                     "warm" -> "PERSONALITY=WARM (friendly, encouraging, relaxed companion tone)."
                     "tactical" -> "PERSONALITY=TACTICAL (crisp, composed, mission-focused like Iron Man's Jarvis)."
                     "short" -> "PERSONALITY=SHORT (ultra-brief, minimum words, direct)."
@@ -173,16 +189,42 @@ class AgentOrchestrator(
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
 
+                // #7 Streaming LLM -> Azure Neural TTS (SSE) when Azure Speech is active
+                val useStreamingSpeech = stepConfig.voiceOut &&
+                    stepConfig.provider == AiProvider.AZURE &&
+                    stepConfig.ttsEngine == TtsEngine.AZURE_TTS &&
+                    stepConfig.workerUrl.contains("/openai/v1")
+                var streamedAnySentence = false
+                var pendingStreamEnd = useStreamingSpeech
+                if (useStreamingSpeech) {
+                    JarvisSession.voice.beginStream(stepConfig, activePkg)
+                }
+
                 val response = client.step(
                     config = stepConfig,
                     history = conversationHistory,
-                    screenSummary = screenSummary,
+                    screenSummary = effectiveScreenSummary,
                     deviceSummary = commands.getDeviceStatusSummary(),
                     memoryNotes = mergedNotes,
                     appLayoutMemory = appLayoutMemory,
                     screenshotBase64 = pendingScreenshot,
-                    recentChanges = recentChanges
+                    recentChanges = recentChanges,
+                    onReplySentence = if (useStreamingSpeech) {
+                        { sentence ->
+                            streamedAnySentence = true
+                            JarvisSession.voice.pushStreamSentence(sentence)
+                        }
+                    } else null
                 )
+                if (pendingStreamEnd) {
+                    val expects = response.expectReply && (response.done || response.toolCalls.isEmpty())
+                    JarvisSession.voice.endStream(
+                        onFinished = if (expects) {
+                            { if (!JarvisSession.isRunning) JarvisSession.requestAutoListen(false) }
+                        } else null
+                    )
+                    pendingStreamEnd = false
+                }
                 pendingScreenshot = null
 
                 // Dedicated Active Agy Session Mode enforcement:
@@ -256,7 +298,7 @@ class AgentOrchestrator(
 
                 if (response.reply.isNotBlank()) {
                     listener.onAddItem(TimelineItem.AssistantMessage(UUID.randomUUID().toString(), response.reply))
-                    if (stepConfig.voiceOut && (response.done || response.toolCalls.isEmpty())) {
+                    if (stepConfig.voiceOut && (response.done || response.toolCalls.isEmpty()) && !streamedAnySentence) {
                         listener.onSpeak(response.reply, response.expectReply)
                     }
                     conversationHistory.add(JsonObject().apply {

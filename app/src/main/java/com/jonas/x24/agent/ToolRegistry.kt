@@ -573,15 +573,16 @@ class ToolRegistry(
                         } else {
                             body.takeLast(4500)
                         }
+                        val cleanedPart = stripAgyPromptEcho(newPart)
                         ToolResult(
                             call.id,
                             call.name,
                             true,
-                            String.format(java.util.Locale.US, "=== LIVE AGY FULL OUTPUT ('%s', %.1fs, changed=%s) ===\n%s\n\n[REACT NOW: Reply to agy via agy_send, ask a follow-up, call complete_goal if done, OR ask the user (expect_reply=true) if human judgment is needed!]", name, elapsed, sawChange, newPart)
+                            String.format(java.util.Locale.US, "=== LIVE AGY FULL OUTPUT ('%s', %.1fs, changed=%s) ===\n%s\n\n[REACT NOW: Reply to agy via agy_send, ask a follow-up, call complete_goal if done, OR ask the user (expect_reply=true) if human judgment is needed!]", name, elapsed, sawChange, cleanedPart)
                         )
                     } else {
                         val body = if (initialRaw.isNotBlank()) initialRaw else access.captureSnapshotOrDiff(maxNodes = x24AccessibilityService.DEFAULT_MAX_NODES, forceFull = true)
-                        ToolResult(call.id, call.name, true, "=== LIVE AGY FULL OUTPUT ('$name') ===\n${body.takeLast(4500)}")
+                        ToolResult(call.id, call.name, true, "=== LIVE AGY FULL OUTPUT ('$name') ===\n${stripAgyPromptEcho(body.takeLast(4500))}")
                     }
                 }
             }
@@ -932,12 +933,16 @@ class ToolRegistry(
             }
 
             "make_call" -> {
-                val (ok, msg) = commands.makeCall(call.getString("number"))
+                val rawTarget = call.getString("number")
+                val resolved = LifeToolsHelper.resolveContactNickname(context, rawTarget) ?: rawTarget
+                val (ok, msg) = commands.makeCall(resolved)
                 ToolResult(call.id, call.name, ok, msg)
             }
 
             "send_sms" -> {
-                val (ok, msg) = commands.sendSms(call.getString("to"), call.getString("message"))
+                val rawTo = call.getString("to")
+                val resolved = LifeToolsHelper.resolveContactNickname(context, rawTo) ?: rawTo
+                val (ok, msg) = commands.sendSms(resolved, call.getString("message"))
                 ToolResult(call.id, call.name, ok, msg)
             }
 
@@ -1346,6 +1351,104 @@ class ToolRegistry(
 
             "web_show" -> ToolResult(call.id, call.name, true, WebAgentEngine.openVisible(context, call.getString("url")))
 
+            // --- #1-#6 Smart Web Agent v3 ---
+            "web_search" -> {
+                val q = call.getString("query")
+                val max = call.getInt("max_results", 8).coerceIn(1, 12)
+                if (q.isBlank()) ToolResult(call.id, call.name, false, "Missing 'query'.")
+                else ToolResult(call.id, call.name, true, WebSearchHelper.search(q, max))
+            }
+
+            "web_open_batch" -> {
+                val arr = call.args.get("urls")?.takeIf { it.isJsonArray }?.asJsonArray
+                val urls = arr?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString } ?: emptyList()
+                ToolResult(call.id, call.name, urls.isNotEmpty(), WebAgentEngine.openBatch(context, urls))
+            }
+
+            "web_reader" -> {
+                val url = call.getString("url")
+                val autoFollow = call.getBoolean("auto_follow", false)
+                val hints = call.getString("follow_hints")
+                ToolResult(call.id, call.name, true, WebAgentEngine.readClean(context, url, autoFollow, hints))
+            }
+
+            "web_pdf" -> {
+                val url = call.getString("url")
+                if (url.isBlank()) ToolResult(call.id, call.name, false, "Missing 'url'.")
+                else ToolResult(call.id, call.name, true, WebPdfReader.readPdfUrl(url))
+            }
+
+            "web_save_recipe" -> {
+                val steps = call.args.get("steps_json")?.toString() ?: call.getString("steps_json")
+                ToolResult(call.id, call.name, true, WebAgentEngine.saveRecipe(context, call.getString("name"), call.getString("url"), steps))
+            }
+
+            "web_run_recipe" -> ToolResult(call.id, call.name, true, WebAgentEngine.runRecipe(context, call.getString("name")))
+
+            "web_screenshot" -> ToolResult(call.id, call.name, true, WebAgentEngine.captureProof(context, call.getString("label", "proof")))
+
+            // --- #15 Backup & #19 Voice Macros ---
+            "brain_backup_now" -> {
+                val (ok, msg) = BrainBackupManager.exportTimestamped(context, memory, appMemory)
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "list_macros" -> ToolResult(call.id, call.name, true, MacroChains.formatList(context))
+
+            "save_macro" -> {
+                val arr = call.args.get("steps")?.takeIf { it.isJsonArray }?.asJsonArray
+                val steps = arr?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString } ?: emptyList()
+                val (ok, msg) = MacroChains.save(context, call.getString("name"), call.getString("description"), steps)
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "run_macro" -> {
+                val m = MacroChains.find(context, call.getString("name"))
+                if (m == null) ToolResult(call.id, call.name, false, "Macro not found. Available:\n${MacroChains.formatList(context)}")
+                else {
+                    m.steps.forEach { step -> JarvisSession.submitUserPrompt(step) }
+                    ToolResult(call.id, call.name, true, "Triggered macro '${m.name}': ${m.steps.joinToString(" → ")}")
+                }
+            }
+
+            // --- #23-#29, #31 Daily Life & Personal Productivity ---
+            "chat_digest" -> ToolResult(call.id, call.name, true, LifeToolsHelper.buildChatDigest(context))
+
+            "save_idea" -> ToolResult(call.id, call.name, true, LifeToolsHelper.saveIdea(context, call.getString("idea")))
+
+            "list_ideas" -> ToolResult(call.id, call.name, true, LifeToolsHelper.listIdeas(context))
+
+            "list_add" -> ToolResult(call.id, call.name, true, LifeToolsHelper.addListItem(context, call.getString("list", "todo"), call.getString("item")))
+
+            "list_show" -> ToolResult(call.id, call.name, true, LifeToolsHelper.showList(context, call.getString("list", "todo")))
+
+            "list_check" -> ToolResult(call.id, call.name, true, LifeToolsHelper.checkOffItem(context, call.getString("list", "todo"), call.getString("item")))
+
+            "log_habit" -> ToolResult(call.id, call.name, true, LifeToolsHelper.logHabit(context, call.getString("habit")))
+
+            "habit_streaks" -> ToolResult(call.id, call.name, true, LifeToolsHelper.habitStreakSummary(context))
+
+            "wifi_rule_set" -> ToolResult(call.id, call.name, true, WifiModeWatcher.saveRule(context, call.getString("ssid"), call.getString("mode", "study")))
+
+            "wifi_rules_list" -> ToolResult(call.id, call.name, true, WifiModeWatcher.formatList(context))
+
+            "save_contact" -> ToolResult(call.id, call.name, true, LifeToolsHelper.saveContactNickname(context, call.getString("nickname"), call.getString("number")))
+
+            "list_contacts" -> ToolResult(call.id, call.name, true, LifeToolsHelper.listContacts(context))
+
+            "set_monthly_budget" -> {
+                val cap = call.getString("amount").toDoubleOrNull() ?: call.getInt("amount", 0).toDouble()
+                if (cap <= 0) ToolResult(call.id, call.name, false, "Need positive amount.")
+                else ToolResult(call.id, call.name, true, VaultHelper.setMonthlyBudget(context, cap))
+            }
+
+            "set_app_tone" -> {
+                val (ok, msg) = AppToneOverrides.setOverride(context, call.getString("app"), call.getString("tone"))
+                ToolResult(call.id, call.name, ok, msg)
+            }
+
+            "list_app_tones" -> ToolResult(call.id, call.name, true, AppToneOverrides.formatList(context))
+
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
     }
@@ -1362,6 +1465,16 @@ class ToolRegistry(
             l.startsWith("$sq,") || l.endsWith("on $sq") || l.contains(" $sq,")
         } ?: return false
         return access.tapElementById(el.id).first
+    }
+
+    /** #16 Strips echoed user prompt lines & STATUS UPDATE RULE tags from agy_read_output. */
+    private fun stripAgyPromptEcho(raw: String): String {
+        val cleaned = raw.lines().filterNot { line ->
+            val t = line.trim()
+            t.startsWith("[STATUS UPDATE RULE:") ||
+                (t.startsWith("> ") && (t.contains("STATUS UPDATE RULE") || t.length > 65))
+        }.joinToString("\n")
+        return cleaned.replace(Regex("\\[STATUS UPDATE RULE:[^\\]]*]"), "").trim()
     }
 
     /**

@@ -93,12 +93,40 @@ class HelpActivity : AppCompatActivity() {
             )
         ),
         HelpSection(
-            "Smart Web Agent (Headless WebView + Shared Cookies)",
+            "Smart Web Agent v3 (3-Tab Pool + Search + PDF + Proof)",
             listOf(
-                "• Ask naturally: \"check [site] for [info]\", \"fill out this form\", \"pull the status from [url]\".",
-                "• Runs invisibly in the background via Shadow-DOM piercing, stable CSS selectors, and page-state verifier.",
-                "• Automatically pauses & opens visibly for logins, CAPTCHAs, or form review (cookies stay saved!).",
+                "• Built-in web_search (DuckDuckGo/Bing) — instant clean top 8 hits + URLs (~500ms, no Google JS stall!).",
+                "• Multi-tab headless WebView pool (3 slots) — inspects 3 results simultaneously in parallel.",
+                "• Reader Mode + Auto-Follow subpages — strips ads/menus and checks /contact, /about, /hours automatically.",
+                "• PDF Reader (web_pdf) — downloads & extracts readable text from PDF links.",
+                "• Saved Web Recipes & Proof Screenshots — auto-saves timestamped PNG receipts to Documents/JarvisProofs/.",
                 "• \"watch [url] for changes\" / \"stop watching [url]\" — $0 background webpage update alerts."
+            )
+        ),
+        HelpSection(
+            "Voice, Reliability & Termux/Agy v4.2",
+            listOf(
+                "• Streaming Azure OpenAI SSE -> Azure Neural TTS + expressive SSML styles + 0ms local PCM reply cache!",
+                "• True barge-in — double-tap Volume Up or say \"Hey Jarvis\" to cut speech off instantly and listen.",
+                "• WorkManager Daily Scheduler + Reboot-safe Reminders (HyperOS-proof!).",
+                "• Battery/Thermal auto-throttle — turns Real-Time OFF & slows web watches when <20% or >=40°C.",
+                "• Weekly rolling Brain backups (\"backup brain\" anytime, keeps last 5 snapshots).",
+                "• \"morning dev\", \"end of day\", \"deep work\" — Voice Macro Chains (\"list macros\").",
+                "• Agy Sessions screen now shows live ACTIVE (PID) / IDLE chips + Git, /usage & Stop buttons.",
+                "• Chess Board Parser (FEN + turn + auto game-over completion & Real-Time shutoff!)."
+            )
+        ),
+        HelpSection(
+            "Daily Life & Productivity Pack (v4.2)",
+            listOf(
+                "• \"summarize my chats\" / \"chat digest\" — grouped unread WhatsApp/Telegram/SMS summary.",
+                "• \"idea: [text]\" / \"dump thought: [text]\" / \"review my ideas\" — voice journal & idea inbox.",
+                "• \"add milk to shopping list\" / \"show shopping list\" / \"check off milk\" / todo lists.",
+                "• \"water reminder every 2 hours\" / \"log workout\" / \"streak status\" — habits & streaks.",
+                "• \"set this wifi as study\" / \"set this wifi as home\" / \"wifi rules\" — auto DND/volume by Wi-Fi.",
+                "• \"save Mom as 0821234567\" / \"call Mom\" / \"my contacts\" — contact nicknames.",
+                "• \"set budget 2500\" — categorized expenses (food/transport/data/bills) + 80%/100% alerts.",
+                "• \"in termux be tactical\" / \"app tones\" — per-app & headphones personality/SSML overrides."
             )
         ),
         HelpSection(

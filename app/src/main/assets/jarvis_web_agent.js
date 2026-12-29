@@ -241,6 +241,40 @@
                 h |= 0;
             }
             return JSON.stringify({ state: detectState(), hash: "" + h, len: t.length, title: document.title || "", preview: t.slice(0, 180) });
+        },
+
+        readerText: function () {
+            var state = detectState();
+            var main = document.querySelector("article, main, [role='main']") || document.body;
+            if (!main) return JSON.stringify({ state: state, title: document.title || "", url: location.href, text: "" });
+            var clone = main.cloneNode(true);
+            var junk = clone.querySelectorAll("script, style, noscript, nav, header, footer, aside, iframe, svg, form, [role='navigation'], [role='banner'], [role='contentinfo'], .ad, .ads, .cookie-banner");
+            for (var i = 0; i < junk.length; i++) {
+                if (junk[i] && junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
+            }
+            var clean = (clone.innerText || "").replace(/\n\s*\n+/g, "\n\n").replace(/[ \t]+/g, " ").trim().slice(0, 5000);
+            var subLinks = [];
+            var links = document.querySelectorAll("a[href]");
+            var wanted = /\b(contact|about|hours|opening|pricing|price|rates|services|faq|menu|schedule|terms|support)\b/i;
+            var seen = {};
+            for (var j = 0; j < links.length && subLinks.length < 8; j++) {
+                var a = links[j];
+                var href = a.href || "";
+                var lbl = ((a.innerText || a.getAttribute("aria-label") || "") + "").replace(/\s+/g, " ").trim();
+                if (!/^https?:\/\//i.test(href) || seen[href]) continue;
+                if (wanted.test(lbl) || wanted.test(href)) {
+                    seen[href] = true;
+                    subLinks.push({ label: lbl.slice(0, 40), href: href });
+                }
+            }
+            return JSON.stringify({
+                state: state,
+                title: document.title || "",
+                url: location.href,
+                text: clean,
+                textLen: clean.length,
+                subLinks: subLinks
+            });
         }
     };
 })();

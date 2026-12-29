@@ -199,7 +199,12 @@ class x24AccessibilityService : AccessibilityService() {
                 if (gap in 40L..420L) {
                     lastVolUpDownMs = 0L
                     swallowNextVolUpRelease = true
-                    DiagnosticLog.log("KEY", "Volume-Up double-tap (${gap}ms) -> opening Jarvis mic!")
+                    DiagnosticLog.log("KEY", "Volume-Up double-tap (${gap}ms) -> barge-in / opening Jarvis mic!")
+                    try {
+                        // #10 True barge-in: silence Azure/Android TTS immediately before opening mic
+                        com.jonas.x24.agent.JarvisSession.voice.stop()
+                    } catch (_: Exception) {
+                    }
                     try {
                         val vib = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                             getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
@@ -279,6 +284,10 @@ class x24AccessibilityService : AccessibilityService() {
             try {
                 val ctx = this@x24AccessibilityService
                 companionTickCount++
+                // #14 Battery & Thermal auto-throttling (turns Real-Time OFF, slows web_watch, pauses Chatty)
+                com.jonas.x24.agent.BatteryThrottle.maybeApplyThrottle(ctx)?.let { deliverProactiveHint(it) }
+                // #27 Wi-Fi SSID auto-mode switch (campus/study vs home)
+                com.jonas.x24.agent.WifiModeWatcher.maybeApply(ctx)?.let { deliverProactiveHint(it) }
                 // Run every 30s — even when Floating Bubble is OFF!
                 com.jonas.x24.agent.CompanionEngine.tick(ctx)?.let { deliverProactiveHint(it) }
                 // Check vitals/unfinished loops/notifications every 2 min (every 4th tick)
@@ -292,15 +301,18 @@ class x24AccessibilityService : AccessibilityService() {
                         com.jonas.x24.agent.CalendarWeatherHelper.fetchWeather(ctx)
                     }
                 }
-                // Standing $0 webpage change watchers (every ~15m)
+                // Standing $0 webpage change watchers (every ~15m, slowed to 45m when throttled)
                 if (companionTickCount % 10 == 0 && !com.jonas.x24.agent.JarvisSession.isRunning) {
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         com.jonas.x24.agent.WebAgentEngine.maybeCheckWatches(ctx)?.let { deliverProactiveHint(it) }
                     }
                 }
-                // Optional 'chatty' Co-Pilot AI screen comment
+                // Optional 'chatty' Co-Pilot AI screen comment (paused when battery/thermal throttled!)
                 val cfg = com.jonas.x24.agent.LocalMemoryStore(ctx).loadConfig()
-                if (cfg.copilotMode.equals("chatty", true) && !com.jonas.x24.agent.JarvisSession.isRunning) {
+                if (cfg.copilotMode.equals("chatty", true) &&
+                    !com.jonas.x24.agent.JarvisSession.isRunning &&
+                    !com.jonas.x24.agent.BatteryThrottle.isThrottled(ctx)
+                ) {
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         com.jonas.x24.agent.CompanionEngine.maybeGenerateChattyComment(ctx)?.let { deliverProactiveHint(it) }
                     }

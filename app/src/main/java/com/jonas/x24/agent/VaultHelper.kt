@@ -49,21 +49,76 @@ object VaultHelper {
         return if (res.first) "Set a $cycles-cycle alarm for $tf." else res.second
     }
 
-    // --- Quick Expense Vault ---
+    // --- #29 Expense Categories & Monthly Budget Alert ---
+
+    private const val PREFS_BUDGET = "jarvis_budget_prefs"
+    private const val KEY_MONTHLY_CAP = "monthly_cap"
+    private const val DEFAULT_MONTHLY_CAP = 2000.0
+
+    fun setMonthlyBudget(context: Context, amount: Double): String {
+        val cap = amount.coerceAtLeast(50.0)
+        context.applicationContext.getSharedPreferences(PREFS_BUDGET, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MONTHLY_CAP, cap.toString()).apply()
+        val capStr = if (cap % 1.0 == 0.0) cap.toInt().toString() else String.format(Locale.US, "%.2f", cap)
+        return "Monthly expense budget set to R$capStr."
+    }
+
+    fun getMonthlyBudget(context: Context): Double =
+        context.applicationContext.getSharedPreferences(PREFS_BUDGET, Context.MODE_PRIVATE)
+            .getString(KEY_MONTHLY_CAP, DEFAULT_MONTHLY_CAP.toString())?.toDoubleOrNull() ?: DEFAULT_MONTHLY_CAP
+
+    private fun categorizeExpense(item: String): String {
+        val l = item.lowercase()
+        return when {
+            Regex("food|burger|pizza|lunch|dinner|breakfast|coffee|snack|grocer|kfc|mcd|nando|drink").containsMatchIn(l) -> "food"
+            Regex("uber|bolt|taxi|bus|petrol|fuel|ride|transport|fare").containsMatchIn(l) -> "transport"
+            Regex("data|airtime|wifi|internet|vodacom|mtn|telkom|cell c|bundle").containsMatchIn(l) -> "data"
+            Regex("rent|electricity|power|water|bill|netflix|spotify|sub|insurance").containsMatchIn(l) -> "bills"
+            else -> "general"
+        }
+    }
 
     fun saveExpense(context: Context, amount: Double, item: String, currency: String = "R"): String {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
         val cleanItem = item.trim().ifBlank { "general" }
+        val cat = categorizeExpense(cleanItem)
         val amtStr = if (amount % 1.0 == 0.0) amount.toInt().toString() else String.format(Locale.US, "%.2f", amount)
         BrainStore.get(context).addFact(
-            content = "$currency$amtStr on $cleanItem ($today)",
+            content = "$currency$amtStr on $cleanItem [$cat] ($today)",
             category = "expense",
-            tags = "$today amt=${String.format(Locale.US, "%.2f", amount)}"
+            tags = "$today $month cat=$cat amt=${String.format(Locale.US, "%.2f", amount)}"
         )
-        return "Logged $currency$amtStr on $cleanItem."
+        val (monthTotal, cap) = getMonthlyTotalAndCap(context)
+        val pct = if (cap > 0) (monthTotal / cap * 100.0).toInt() else 0
+        val alert = when {
+            pct >= 100 -> " Heads up: you've hit $pct% of your R${cap.toInt()} monthly budget!"
+            pct >= 80 -> " Budget alert: you're at $pct% (R${monthTotal.toInt()} of R${cap.toInt()}) this month."
+            else -> ""
+        }
+        return "Logged $currency$amtStr on $cleanItem ($cat).$alert"
+    }
+
+    fun getMonthlyTotalAndCap(context: Context): Pair<Double, Double> {
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+        val total = BrainStore.get(context).listFacts(400)
+            .filter { it.category.equals("expense", true) && it.tags.contains(month) }
+            .sumOf { e -> Regex("amt=(\\d+(?:\\.\\d+)?)").find(e.tags)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
+        return total to getMonthlyBudget(context)
+    }
+
+    fun getTodaySpend(context: Context): Double {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return BrainStore.get(context).listFacts(200)
+            .filter { it.category.equals("expense", true) && it.tags.contains(today) }
+            .sumOf { e -> Regex("amt=(\\d+(?:\\.\\d+)?)").find(e.tags)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
     }
 
     fun tryLogExpense(context: Context, norm: String): String? {
+        Regex("^(?:set )?(?:monthly )?budget(?: to)?\\s+(?:r|zar)?\\s*(\\d+(?:\\.\\d{1,2})?)$").find(norm)?.let { m ->
+            val cap = m.groupValues[1].toDoubleOrNull() ?: return@let
+            return setMonthlyBudget(context, cap)
+        }
         val m = Regex("^(?:i )?spent\\s+(?:r|zar|[$]|usd)?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:on |for )?(.+)?$").find(norm)
             ?: return null
         val amt = m.groupValues[1].toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
@@ -74,19 +129,23 @@ object VaultHelper {
 
     fun summarizeExpenses(context: Context, days: Int = 7): String {
         val cutoff = System.currentTimeMillis() - (days.coerceIn(1, 365) * 24 * 3600_000L)
-        val entries = BrainStore.get(context).listFacts(200).filter {
+        val entries = BrainStore.get(context).listFacts(300).filter {
             it.category.equals("expense", true) && it.updatedAt >= cutoff
         }
         val label = if (days <= 1) "today" else "the last $days days"
         if (entries.isEmpty()) return "No expenses logged for $label."
         var total = 0.0
+        val byCat = mutableMapOf<String, Double>()
         for (e in entries) {
-            val m = Regex("amt=(\\d+(?:\\.\\d+)?)").find(e.tags)
-            total += m?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            val amt = Regex("amt=(\\d+(?:\\.\\d+)?)").find(e.tags)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            val cat = Regex("cat=([a-z]+)").find(e.tags)?.groupValues?.get(1) ?: categorizeExpense(e.content)
+            total += amt
+            byCat[cat] = (byCat[cat] ?: 0.0) + amt
         }
         val totStr = if (total % 1.0 == 0.0) total.toInt().toString() else String.format(Locale.US, "%.2f", total)
-        val recent = entries.take(3).joinToString("; ") { it.content }
-        return "Spent R$totStr over $label (${entries.size} item${if (entries.size == 1) "" else "s"}): $recent."
+        val catStr = byCat.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key} R${it.value.toInt()}" }
+        val (_, cap) = getMonthlyTotalAndCap(context)
+        return "Spent R$totStr over $label (${entries.size} item${if (entries.size == 1) "" else "s"}): $catStr. Budget cap: R${cap.toInt()}/mo."
     }
 
     // --- Quick Link Vault ---

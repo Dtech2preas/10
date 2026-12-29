@@ -57,16 +57,17 @@ class AgentClient(private val context: Context? = null) {
         memoryNotes: String,
         appLayoutMemory: String,
         screenshotBase64: String?,
-        recentChanges: String = ""
+        recentChanges: String = "",
+        onReplySentence: ((String) -> Unit)? = null
     ): AgentApiResponse = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         DiagnosticLog.log(
             "REQ",
-            "provider=${config.provider.id} model=${config.model} history=${history.size()} screenChars=${screenSummary.length} layoutMemChars=${appLayoutMemory.length} changesChars=${recentChanges.length} hasShot=${screenshotBase64 != null}"
+            "provider=${config.provider.id} model=${config.model} history=${history.size()} screenChars=${screenSummary.length} layoutMemChars=${appLayoutMemory.length} changesChars=${recentChanges.length} hasShot=${screenshotBase64 != null}${if (onReplySentence != null) " sse=true" else ""}"
         )
         val result = when (config.provider) {
             AiProvider.GEMINI -> callGemini(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
-            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
+            AiProvider.AZURE -> callAzure(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges, onReplySentence = onReplySentence)
             AiProvider.WORKER -> callWorker(config, history, screenSummary, deviceSummary, memoryNotes, appLayoutMemory, screenshotBase64, recentChanges)
         }
         val elapsed = System.currentTimeMillis() - startedAt
@@ -327,7 +328,8 @@ class AgentClient(private val context: Context? = null) {
         forceCompletionTokens: Boolean = false,
         skipReasoningEffort: Boolean = false,
         skipTemperature: Boolean = false,
-        isRetry: Boolean = false
+        isRetry: Boolean = false,
+        onReplySentence: ((String) -> Unit)? = null
     ): AgentApiResponse {
         val rawEndpoint = config.workerUrl.trim().trimEnd('/')
         val apiKey = config.apiKey.trim()
@@ -462,6 +464,10 @@ class AgentClient(private val context: Context? = null) {
                 }
             }
             add("response_format", JsonObject().apply { addProperty("type", "json_object") })
+            if (onReplySentence != null && url.contains("/openai/v1")) {
+                addProperty("stream", true)
+                add("stream_options", JsonObject().apply { addProperty("include_usage", true) })
+            }
         }
 
         val request = Request.Builder()
@@ -475,6 +481,10 @@ class AgentClient(private val context: Context? = null) {
             activeCall = call
             try {
                 call.execute().use { resp ->
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    if (resp.isSuccessful && onReplySentence != null && contentType.contains("text/event-stream", ignoreCase = true)) {
+                        return parseAzureSse(resp, model, onReplySentence)
+                    }
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val errMsg = extractApiError(body) ?: body.take(220)
@@ -654,5 +664,118 @@ class AgentClient(private val context: Context? = null) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * #7 Parses Azure OpenAI SSE stream, extracts the JSON `"reply"` field sentence-by-sentence
+     * in real time, and invokes [onReplySentence] so Azure Neural TTS speaks immediately!
+     */
+    private fun parseAzureSse(
+        resp: okhttp3.Response,
+        model: String,
+        onReplySentence: (String) -> Unit
+    ): AgentApiResponse {
+        val fullJson = StringBuilder()
+        var emittedUpTo = 0
+        var replyClosed = false
+        var lastUsageObj: JsonObject? = null
+        val source = resp.body?.source() ?: return AgentApiResponse("Empty SSE stream", emptyList(), true, "empty stream")
+
+        val replyStartRegex = Regex("\"reply\"\\s*:\\s*\"")
+
+        fun flushSentences(flushAll: Boolean) {
+            if (replyClosed) return
+            val s = fullJson.toString()
+            val m = replyStartRegex.find(s) ?: return
+            val start = m.range.last + 1
+            val sb = StringBuilder()
+            var i = start
+            var escaped = false
+            var ended = false
+            while (i < s.length) {
+                val ch = s[i]
+                if (escaped) {
+                    when (ch) {
+                        'n' -> sb.append(' ')
+                        'r' -> {}
+                        't' -> sb.append(' ')
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        else -> sb.append(ch)
+                    }
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    ended = true
+                    break
+                } else {
+                    sb.append(ch)
+                }
+                i++
+            }
+            val decoded = sb.toString()
+            if (decoded.length <= emittedUpTo) {
+                if (ended) replyClosed = true
+                return
+            }
+            val unseen = decoded.substring(emittedUpTo)
+            if (ended || flushAll) {
+                val tail = unseen.trim()
+                if (tail.isNotEmpty()) onReplySentence(tail)
+                emittedUpTo = decoded.length
+                replyClosed = true
+                return
+            }
+            // Emit complete sentence boundaries (. ! ? followed by whitespace)
+            val sentEnd = Regex("[.!?]\\s+").findAll(unseen).lastOrNull()
+            if (sentEnd != null) {
+                val cut = sentEnd.range.last + 1
+                val chunk = unseen.substring(0, cut).trim()
+                if (chunk.length >= 6) {
+                    onReplySentence(chunk)
+                    emittedUpTo += cut
+                }
+            }
+        }
+
+        while (!source.exhausted()) {
+            val line = source.readUtf8Line() ?: break
+            if (!line.startsWith("data:")) continue
+            val payload = line.removePrefix("data:").trim()
+            if (payload == "[DONE]") break
+            if (payload.isEmpty()) continue
+            try {
+                val obj = JsonParser.parseString(payload).asJsonObject
+                if (obj.has("usage") && obj.get("usage").isJsonObject) {
+                    lastUsageObj = obj.getAsJsonObject("usage")
+                }
+                val choices = obj.getAsJsonArray("choices")
+                if (choices != null && choices.size() > 0) {
+                    val delta = choices.get(0).asJsonObject.getAsJsonObject("delta")
+                    val piece = delta?.get("content")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                    if (piece.isNotEmpty()) {
+                        fullJson.append(piece)
+                        flushSentences(flushAll = false)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        flushSentences(flushAll = true)
+
+        if (context != null && lastUsageObj != null) {
+            val u = lastUsageObj!!
+            val inTok = u.get("prompt_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+            val completionTok = u.get("completion_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+            val cachedTok = u.getAsJsonObject("prompt_tokens_details")
+                ?.get("cached_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+            val thoughtTok = u.getAsJsonObject("completion_tokens_details")
+                ?.get("reasoning_tokens")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+            val visibleOutTok = (completionTok - thoughtTok).coerceAtLeast(0)
+            val cost = TokenTracker.record(context, model, inTok, visibleOutTok, cachedTok, thoughtTok)
+            lastUsageLog = String.format(java.util.Locale.US, "in=%d cache=%d out=%d think=%d $%.5f sse", inTok, cachedTok, visibleOutTok, thoughtTok, cost)
+        }
+        return AgentPrompt.extractStructuredJson(fullJson.toString())
     }
 }

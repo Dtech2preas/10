@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private lateinit var adapter: TimelineAdapter
     private lateinit var rvTimeline: RecyclerView
     private lateinit var tvStatus: TextView
+    private lateinit var llDashboardPills: android.widget.LinearLayout
     private lateinit var etPrompt: EditText
     private lateinit var btnSend: MaterialButton
     private lateinit var btnMic: MaterialButton
@@ -75,6 +76,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
 
         rvTimeline = findViewById(R.id.rvTimeline)
         tvStatus = findViewById(R.id.tvStatus)
+        llDashboardPills = findViewById(R.id.llDashboardPills)
         etPrompt = findViewById(R.id.etPrompt)
         btnSend = findViewById(R.id.btnSend)
         btnMic = findViewById(R.id.btnMic)
@@ -373,6 +375,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
             }
         }
         syncChips()
+        refreshDashboardPills()
         adapter.setItems(JarvisSession.items.toList())
         tvStatus.text = JarvisSession.currentStatus
         isRunning = JarvisSession.isRunning
@@ -404,6 +407,88 @@ class MainActivity : AppCompatActivity(), AgentListener {
         chipBubble.isChecked = JarvisOverlayService.isActive && !JarvisOverlayService.stealthMode && JarvisSession.memory.loadConfig().overlayEnabled
         chipLive.isChecked = liveClient?.isActive() == true
         syncingChips = false
+    }
+
+    /** #30 Renders live compact dashboard pills (Battery/Temp, Weather, Focus, Goal, Agy, Spend, API Budget). */
+    private fun refreshDashboardPills() {
+        try {
+            llDashboardPills.removeAllViews()
+            val st = com.jonas.x24.agent.BatteryThrottle.readState(this)
+            val battText = String.format(
+                java.util.Locale.US,
+                "⚡ %d%%%s · %.0f°C",
+                st.pct.coerceAtLeast(0),
+                if (st.charging) "↑" else "",
+                st.tempC
+            )
+            addDashPill(battText, if (st.throttled) "#7F1D1D" else "#1E293B", if (st.throttled) "#FCA5A5" else "#E2E8F0") {
+                JarvisSession.submitUserPrompt("phone vitals")
+            }
+
+            val weather = com.jonas.x24.agent.CalendarWeatherHelper.getCachedWeatherShort(this)
+            if (weather.isNotBlank()) {
+                addDashPill("☁ ${weather.take(20)}", "#1E293B", "#93C5FD") {
+                    JarvisSession.submitUserPrompt("weather")
+                }
+            }
+
+            val focusActive = com.jonas.x24.agent.FocusManager.isActive(this)
+            addDashPill(
+                if (focusActive) "🎯 Focus ON" else "🎯 Focus",
+                if (focusActive) "#312E81" else "#1E293B",
+                if (focusActive) "#C7D2FE" else "#94A3B8"
+            ) {
+                if (focusActive) JarvisSession.submitUserPrompt("stop focus")
+                else JarvisSession.submitUserPrompt("focus for 45 minutes")
+            }
+
+            val goal = com.jonas.x24.agent.GoalManager.load(this)
+            if (goal.active) {
+                addDashPill("🏁 Goal: ${goal.title.take(18)}", "#064E3B", "#6EE7B7") {
+                    chipGoal.performClick()
+                }
+            }
+
+            val agy = com.jonas.x24.agent.GoalManager.getActiveAgySession(this)
+            if (agy.isNotBlank()) {
+                addDashPill("💻 Agy: $agy", "#164E63", "#67E8F9") {
+                    startActivity(Intent(this, AgySessionsActivity::class.java))
+                }
+            }
+
+            val spent = com.jonas.x24.agent.VaultHelper.getTodaySpend(this)
+            addDashPill(String.format(java.util.Locale.US, "💳 Today R%.0f", spent), "#1E293B", "#FDE68A") {
+                JarvisSession.submitUserPrompt("how much did i spend today")
+            }
+
+            val mCost = com.jonas.x24.agent.TokenTracker.getMonthCost(this)
+            val cfg = JarvisSession.memory.loadConfig()
+            val budgetCap = if (cfg.provider == com.jonas.x24.agent.AiProvider.AZURE) 100.0 else 10.0
+            val left = (budgetCap - mCost).coerceAtLeast(0.0)
+            addDashPill(String.format(java.util.Locale.US, "🤖 $%.2f left", left), "#1E293B", "#6EE7B7") {
+                Toast.makeText(this, com.jonas.x24.agent.TokenTracker.formatSummary(this, budgetCap), Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun addDashPill(label: String, bgHex: String, fgHex: String, onClick: () -> Unit) {
+        val pill = TextView(this).apply {
+            text = label
+            textSize = 11f
+            setTextColor(android.graphics.Color.parseColor(fgHex))
+            setPadding(20, 9, 20, 9)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor(bgHex))
+                cornerRadius = 28f
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = 10 }
+            setOnClickListener { onClick() }
+        }
+        llDashboardPills.addView(pill)
     }
 
     private fun showWelcomeOrGreeting() {
@@ -457,6 +542,7 @@ class MainActivity : AppCompatActivity(), AgentListener {
             isRunning = running
             tvStatus.text = status
             btnSend.text = if (running) "Stop" else "Run"
+            if (!running) refreshDashboardPills()
         }
     }
 

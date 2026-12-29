@@ -96,6 +96,28 @@
         android:layout_height="1dp"
         android:background="@color/divider" />
 
+    <!-- #30 Compact Live Status Dashboard Pill Strip -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:background="#0F172A"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp">
+
+        <LinearLayout
+            android:id="@+id/llDashboardPills"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical" />
+    </HorizontalScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
     <!-- Chat & Tool Timeline -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvTimeline"

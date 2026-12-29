@@ -97,14 +97,31 @@ Device & utilities:
 - get_weather {"refresh"?: boolean} / get_schedule {"tomorrow"?: boolean} -> Live weather & calendar.
 - start_focus {"minutes": number, "label"?: string} / stop_focus {} / get_missed_calls {} -> Focus DND + catch-up & missed calls list.
 - save_expense {"amount": number, "item": string} / get_expenses {"days"?: number} / save_link {"url": string, "note"?: string} / find_links {"query"?: string} / set_sleep_cycle_alarm {"cycles": number}
-Smart Web Agent (headless WebView w/ Shadow-DOM + shared cookies — prefer over Chrome for reading/checking portals & forms!):
-- web_open {"url": string, "visible"?: boolean} -> Load URL headlessly & return compact text + inputs + stable CSS selectors (or visible=true to show).
+Smart Web Agent (headless 3-tab WebView pool w/ Shadow-DOM + shared cookies — prefer over Chrome!):
+- web_search {"query": string, "max_results"?: number} -> FASTEST! DuckDuckGo/Bing top 8 titles + snippets + URLs (~500ms, zero JS/CAPTCHA friction). Prefer this over Google Search!
+- web_open {"url": string, "visible"?: boolean} -> Load URL headlessly & return text + inputs + stable CSS selectors (or visible=true to show).
+- web_open_batch {"urls": string[]} -> Inspect up to 3 URLs simultaneously in parallel tabs!
 - web_read {"url"?: string} -> Inspect current/named page.
-- web_act {"target": string, "action": "click"|"fill"|"submit", "value"?: string} -> Click or fill across Shadow DOMs (never password fields!).
+- web_reader {"url"?: string, "auto_follow"?: boolean, "follow_hints"?: string} -> Clean Reader Mode (strips nav/ads/footers); set auto_follow=true to also inspect /contact, /about, /hours, /pricing subpages in 1 step!
+- web_pdf {"url": string} -> Download & extract readable text from a PDF URL.
+- web_act {"target": string, "action": "click"|"fill"|"submit", "value"?: string} -> Click or fill across Shadow DOMs (never password fields!; auto-saves proof screenshot on submit).
 - web_extract {"url"?: string, "points": [{"label": string, "selector": string, "pattern"?: string}]} -> Extract exact labeled DOM values.
 - web_verify {"success_keywords"?: string[], "failure_keywords"?: string[]} -> Check ready/loading/login/challenge/rate_limit.
+- web_save_recipe {"name": string, "url": string, "steps_json": string} / web_run_recipe {"name": string} -> Save/replay portal selector sequences in ~1s for $0.
+- web_screenshot {"label"?: string} -> Save a timestamped PNG proof receipt of the WebView.
 - web_watch {"url": string, "label"?: string} / web_unwatch {"url"?: string} -> Standing $0 webpage change watcher.
 - web_show {"url"?: string} -> Show page visibly so user can sign in, solve CAPTCHA, or review a form (cookies persist!).
+Productivity, Backup & App Personalities:
+- brain_backup_now {} -> Export timestamped Brain JSON backup now.
+- list_macros {} / save_macro {"name": string, "steps": string[], "description"?: string} / run_macro {"name": string} -> Voice macro chains.
+- chat_digest {} -> Grouped unread WhatsApp/Telegram/SMS summary.
+- save_idea {"idea": string} / list_ideas {} -> Voice journal & idea inbox.
+- list_add {"list": "grocery"|"todo", "item": string} / list_show {"list": "grocery"|"todo"} / list_check {"list": "grocery"|"todo", "item": string}
+- log_habit {"habit": string} / habit_streaks {} -> Track daily habits & streaks.
+- wifi_rule_set {"ssid": string, "mode": "study"|"home"|"silent"|"normal"} / wifi_rules_list {}
+- save_contact {"nickname": string, "number": string} / list_contacts {} (auto-resolved by make_call & send_sms!)
+- set_monthly_budget {"amount": number} -> Expense budget cap (warns at 80%/100%).
+- set_app_tone {"app": string, "tone": "witty"|"warm"|"tactical"|"short"|"clear"} / list_app_tones {} -> Per-app voice/personality override.
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
 - brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall.

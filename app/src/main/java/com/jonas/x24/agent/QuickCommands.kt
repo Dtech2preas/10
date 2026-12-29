@@ -72,6 +72,33 @@ object QuickCommands {
                 return CallAssistant.callBackLastMissed(context, commands).second
         }
 
+        // #23-#26, #28 Daily Life helpers (chat digest, ideas, shopping/todo, habits, contacts)
+        LifeToolsHelper.tryHandleQuick(context, trimmed, norm, commands)?.let { return it }
+
+        // #15 Manual Brain Backup
+        if (norm in setOf("backup brain", "back up brain", "export brain", "save brain backup")) {
+            val mem = LocalMemoryStore(context)
+            return BrainBackupManager.exportTimestamped(context, mem, appMemory).second
+        }
+
+        // #27 Wi-Fi Auto-Mode rules
+        Regex("^set this wifi as (study|home|silent|normal)(?: mode)?$").find(norm)?.let { m ->
+            return WifiModeWatcher.saveRule(context, "", m.groupValues[1])
+        }
+        Regex("^when on wifi (.+?) use (study|home|silent|normal)(?: mode)?$").find(norm)?.let { m ->
+            return WifiModeWatcher.saveRule(context, m.groupValues[1], m.groupValues[2])
+        }
+        if (norm in setOf("wifi rules", "list wifi rules")) return WifiModeWatcher.formatList(context)
+
+        // #31 Per-App Personality Overrides ("in termux be tactical")
+        Regex("^in ([a-z0-9._ ]+?) be (witty|warm|tactical|short|default)$").find(norm)?.let { m ->
+            return AppToneOverrides.setOverride(context, m.groupValues[1], m.groupValues[2]).second
+        }
+        if (norm in setOf("app tones", "voice overrides")) return AppToneOverrides.formatList(context)
+
+        // #19 Voice Macro listing
+        if (norm in setOf("list macros", "my macros", "voice macros")) return MacroChains.formatList(context)
+
         // Phone Vitals / Thermal / Storage / RAM ($0, instant)
         if (norm in setOf("phone temp", "phone temperature", "temperature", "how hot is my phone", "phone vitals", "device vitals", "vitals", "storage", "free storage", "ram", "memory")) {
             return PhoneVitalsMonitor.formatSummary(context)

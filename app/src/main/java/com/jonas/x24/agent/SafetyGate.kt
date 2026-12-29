@@ -51,9 +51,10 @@ object SafetyGate {
             "send_sms" -> {
                 val to = call.getString("to")
                 val msg = call.getString("message")
+                // #22 Crisp 1-line confirmation preview
                 ConfirmationRequest(
-                    title = "Send SMS?",
-                    summary = "To: $to",
+                    title = "Send SMS to $to?",
+                    summary = "SMS -> $to: \"${msg.take(70)}\"",
                     detail = msg,
                     toolName = call.name
                 )
@@ -72,9 +73,10 @@ object SafetyGate {
             "reply_notification" -> {
                 val index = call.getInt("index", 1)
                 val text = call.getString("text")
+                // #22 Crisp 1-line confirmation preview
                 ConfirmationRequest(
-                    title = "Reply to Notification #$index?",
-                    summary = "Jarvis will send a direct reply.",
+                    title = "Send Reply (#$index)?",
+                    summary = "Reply #$index: \"${text.take(70)}\"",
                     detail = text,
                     toolName = call.name
                 )
@@ -85,9 +87,16 @@ object SafetyGate {
                 val id = call.getInt("id", -1)
                 val el = snapshot?.elements?.firstOrNull { it.id == id } ?: return null
                 if (isHighImpactLabel(el.label)) {
+                    val pkg = snapshot.packageName.lowercase()
+                    val previewCtx = when {
+                        pkg.contains("whatsapp") -> "WhatsApp ${el.label}"
+                        pkg.contains("linkedin") -> "LinkedIn ${el.label}"
+                        pkg.contains("telegram") -> "Telegram ${el.label}"
+                        else -> "${snapshot.appLabel}: \"${el.label}\""
+                    }
                     ConfirmationRequest(
-                        title = "Confirm High-Impact Tap",
-                        summary = "Tap ${el.role} #${el.id} in ${snapshot.appLabel}",
+                        title = "Confirm: $previewCtx",
+                        summary = "1-line preview: Tap ${el.role} \"${el.label}\" in ${snapshot.appLabel}",
                         detail = "\"${el.label}\"",
                         toolName = call.name
                     )

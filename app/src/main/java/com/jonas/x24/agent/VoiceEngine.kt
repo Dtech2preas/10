@@ -20,9 +20,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -56,6 +59,12 @@ class VoiceEngine(private val context: Context) {
     @Volatile
     private var activeTrack: AudioTrack? = null
     private var speakJob: Job? = null
+    private var streamChannel: Channel<String>? = null
+    @Volatile private var streamVoiceKey: String = ""
+    @Volatile private var expressUnsupportedVoices = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pcmCacheDir: File by lazy {
+        File(context.applicationContext.filesDir, "tts_cache").apply { mkdirs() }
+    }
 
     var onStatusNote: ((String) -> Unit)? = null
 
@@ -149,6 +158,8 @@ class VoiceEngine(private val context: Context) {
         if (releaseFocus) abandonDuckFocus()
         pendingOnDone = null
         pendingColdStart = null
+        streamChannel?.close()
+        streamChannel = null
         speakJob?.cancel()
         speakJob = null
         val t = activeTrack
@@ -188,6 +199,66 @@ class VoiceEngine(private val context: Context) {
             emptyList()
         }
     }
+
+    /**
+     * #7 Streaming LLM -> Azure Neural TTS entrypoints.
+     * Starts playing sentence 1 on Azure Neural TTS while sentence 2 is still generating!
+     */
+    @Volatile private var pendingStreamOnDone: (() -> Unit)? = null
+
+    fun beginStream(config: AgentConfig, activePkg: String = "") {
+        if (!config.voiceOut) return
+        val effectiveAzureKey = config.azureSpeechKey.trim().ifBlank {
+            if (config.provider == AiProvider.AZURE) config.apiKey.trim() else ""
+        }
+        val canAzure = effectiveAzureKey.isNotBlank() && config.ttsEngine == TtsEngine.AZURE_TTS
+        if (!canAzure) return
+
+        stop(releaseFocus = false)
+        pendingStreamOnDone = null
+        val ch = Channel<String>(Channel.UNLIMITED)
+        streamChannel = ch
+        val tone = AppToneOverrides.resolveTone(context, activePkg, config.personalityTone)
+        streamVoiceKey = tone
+        speakJob = scope.launch {
+            try {
+                for (rawSentence in ch) {
+                    if (!isActive) break
+                    val clean = sanitizeForSpeech(rawSentence)
+                    if (clean.isBlank()) continue
+                    val (pcmData, err) = withContext(Dispatchers.IO) {
+                        fetchAzurePcm(clean, config, effectiveAzureKey, tone)
+                    }
+                    if (!isActive) break
+                    if (pcmData != null) {
+                        withContext(Dispatchers.IO) { playPcm16MonoFull(pcmData.first, pcmData.second) }
+                    } else {
+                        DiagnosticLog.log("TTS", "Stream Azure chunk failed ($err) -> Android fallback")
+                        speakAndroid(clean, config)
+                    }
+                }
+                val cb = pendingStreamOnDone
+                pendingStreamOnDone = null
+                if (isActive && cb != null) cb()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                pendingStreamOnDone = null
+            } finally {
+                if (streamChannel === ch) streamChannel = null
+            }
+        }
+    }
+
+    fun pushStreamSentence(sentence: String) {
+        val ch = streamChannel ?: return
+        if (sentence.isNotBlank()) ch.trySend(sentence)
+    }
+
+    fun endStream(onFinished: (() -> Unit)? = null) {
+        pendingStreamOnDone = onFinished
+        streamChannel?.close()
+    }
+
+    fun isStreamActive(): Boolean = streamChannel != null || (speakJob?.isActive == true)
 
     fun speak(
         rawText: String,
@@ -241,9 +312,11 @@ class VoiceEngine(private val context: Context) {
         val sentences = splitIntoSpeechChunks(clean)
         val engineLabel = if (useAzure) "Azure Neural TTS" else "Gemini TTS"
         val voiceLabel = if (useAzure) config.azureSpeechVoice else config.ttsVoice
+        val activePkg = com.jonas.x24.services.x24AccessibilityService.lastPackageName
+        val effectiveTone = AppToneOverrides.resolveTone(context, activePkg, config.personalityTone)
         DiagnosticLog.log(
             "TTS",
-            "$engineLabel start | voice=$voiceLabel region=${config.azureSpeechRegion} chunks=${sentences.size} chars=${clean.length}"
+            "$engineLabel start | voice=$voiceLabel tone=$effectiveTone region=${config.azureSpeechRegion} chunks=${sentences.size} chars=${clean.length}"
         )
 
         speakJob = scope.launch {
@@ -251,7 +324,7 @@ class VoiceEngine(private val context: Context) {
             try {
                 // Pipeline: start fetching chunk i+1 while chunk i plays!
                 var currentFetch = async(Dispatchers.IO) {
-                    if (useAzure) fetchAzurePcm(sentences[0], config, effectiveAzureKey)
+                    if (useAzure) fetchAzurePcm(sentences[0], config, effectiveAzureKey, effectiveTone)
                     else fetchGeminiPcm(sentences[0], config)
                 }
                 for (i in sentences.indices) {
@@ -260,7 +333,7 @@ class VoiceEngine(private val context: Context) {
                     if (!isActive) break
                     val nextFetch = if (i + 1 < sentences.size && isActive) {
                         async(Dispatchers.IO) {
-                            if (useAzure) fetchAzurePcm(sentences[i + 1], config, effectiveAzureKey)
+                            if (useAzure) fetchAzurePcm(sentences[i + 1], config, effectiveAzureKey, effectiveTone)
                             else fetchGeminiPcm(sentences[i + 1], config)
                         }
                     } else null
@@ -297,10 +370,18 @@ class VoiceEngine(private val context: Context) {
         }
     }
 
+    private fun cacheKey(voiceName: String, ratePct: Int, pitchPct: Int, style: String, text: String): String {
+        val raw = "$voiceName|$ratePct|$pitchPct|$style|${text.trim().lowercase()}"
+        val md = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return md.take(12).joinToString("") { "%02x".format(it) }
+    }
+
     private fun fetchAzurePcm(
         text: String,
         config: AgentConfig,
-        speechKey: String
+        speechKey: String,
+        tone: String = config.personalityTone,
+        allowStyle: Boolean = true
     ): Pair<Pair<ByteArray, Int>?, String?> {
         val started = System.currentTimeMillis()
         val region = config.azureSpeechRegion.trim().lowercase().ifEmpty { "southafricanorth" }
@@ -310,13 +391,35 @@ class VoiceEngine(private val context: Context) {
         val rateAttr = if (ratePct >= 0) "+${ratePct}%" else "${ratePct}%"
         val pitchPct = (((config.speechPitch.coerceIn(0.6f, 1.5f) - 1.0f) * 50f).toInt())
         val pitchAttr = if (pitchPct >= 0) "+${pitchPct}%" else "${pitchPct}%"
+
+        // #8 Expressive Azure SSML styles (auto-disabled per voice if rejected)
+        val style = if (allowStyle && voiceName !in expressUnsupportedVoices) AppToneOverrides.toAzureStyle(tone) else ""
+
+        // #9 Local PCM Audio Cache for short common replies (0ms, $0, offline!)
+        val isCacheable = text.length <= 55
+        val cacheFile = if (isCacheable) File(pcmCacheDir, "${cacheKey(voiceName, ratePct, pitchPct, style, text)}.pcm") else null
+        if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 100L) {
+            return try {
+                val cached = cacheFile.readBytes()
+                DiagnosticLog.log("TTS", "CACHE HIT ${cached.size}B in 0ms ($voiceName: \"$text\")")
+                (cached to 24000) to null
+            } catch (_: Exception) {
+                null to "cache read error"
+            }
+        }
+
         val escaped = text
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
-        val ssml = "<speak version='1.0' xml:lang='$locale'><voice name='$voiceName'><prosody rate='$rateAttr' pitch='$pitchAttr'>$escaped</prosody></voice></speak>"
+        val prosody = "<prosody rate='$rateAttr' pitch='$pitchAttr'>$escaped</prosody>"
+        val ssml = if (style.isNotEmpty()) {
+            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='$locale'><voice name='$voiceName'><mstts:express-as style='$style'>$prosody</mstts:express-as></voice></speak>"
+        } else {
+            "<speak version='1.0' xml:lang='$locale'><voice name='$voiceName'>$prosody</voice></speak>"
+        }
         val url = "https://$region.tts.speech.microsoft.com/cognitiveservices/v1"
         val req = Request.Builder()
             .url(url)
@@ -331,6 +434,11 @@ class VoiceEngine(private val context: Context) {
                 val ms = System.currentTimeMillis() - started
                 if (!resp.isSuccessful) {
                     val errBody = resp.body?.string()?.take(200).orEmpty()
+                    if (style.isNotEmpty() && resp.code == 400) {
+                        expressUnsupportedVoices.add(voiceName)
+                        DiagnosticLog.log("TTS", "Azure voice $voiceName rejected express-as '$style' -> retrying plain SSML")
+                        return fetchAzurePcm(text, config, speechKey, tone, allowStyle = false)
+                    }
                     DiagnosticLog.log("TTS", "Azure Speech HTTP ${resp.code} (${ms}ms): $errBody")
                     return null to "HTTP ${resp.code}"
                 }
@@ -338,7 +446,16 @@ class VoiceEngine(private val context: Context) {
                 if (bytes == null || bytes.size < 100) {
                     return null to "Empty audio"
                 }
-                DiagnosticLog.log("TTS", "Azure Speech fetched ${bytes.size}B in ${ms}ms ($voiceName)")
+                if (cacheFile != null && bytes.size <= 350_000) {
+                    try {
+                        cacheFile.writeBytes(bytes)
+                        // Keep cache bounded (~6 MB max)
+                        val files = pcmCacheDir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+                        if (files.size > 40) files.drop(40).forEach { it.delete() }
+                    } catch (_: Exception) {
+                    }
+                }
+                DiagnosticLog.log("TTS", "Azure Speech fetched ${bytes.size}B in ${ms}ms ($voiceName${if (style.isNotEmpty()) "/$style" else ""})")
                 (bytes to 24000) to null
             }
         } catch (e: Exception) {
