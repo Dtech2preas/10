@@ -150,13 +150,15 @@ object WebAgentEngine {
             val (ok, info) = loadUrl(context, url)
             if (!ok) return info
         }
-        val wv = withContext(Dispatchers.Main) { headlessWebView ?: return@withContext "No active web page loaded. Call web_open first." }
+        val wv = withContext(Dispatchers.Main) { headlessWebView }
+            ?: return "No active web page loaded. Call web_open first."
         ensureInjected(context, wv)
         return formatInspection(evalJs(wv, "window.JarvisWebAgent.inspect()"))
     }
 
     suspend fun act(context: Context, target: String, action: String, value: String = ""): String {
-        val wv = withContext(Dispatchers.Main) { headlessWebView ?: return@withContext "No active web page loaded. Call web_open first." }
+        val wv = withContext(Dispatchers.Main) { headlessWebView }
+            ?: return "No active web page loaded. Call web_open first."
         ensureInjected(context, wv)
         val tJson = gson.toJson(target)
         val aJson = gson.toJson(action.lowercase())
@@ -177,13 +179,15 @@ object WebAgentEngine {
             val (ok, info) = loadUrl(context, url)
             if (!ok) return info
         }
-        val wv = withContext(Dispatchers.Main) { headlessWebView ?: return@withContext "No active web page loaded. Call web_open first." }
+        val wv = withContext(Dispatchers.Main) { headlessWebView }
+            ?: return "No active web page loaded. Call web_open first."
         ensureInjected(context, wv)
         return evalJs(wv, "window.JarvisWebAgent.extractPoints($pointsJson)")
     }
 
     suspend fun verify(context: Context, successKwJson: String, failKwJson: String): String {
-        val wv = withContext(Dispatchers.Main) { headlessWebView ?: return@withContext "No active web page loaded." }
+        val wv = withContext(Dispatchers.Main) { headlessWebView }
+            ?: return "No active web page loaded."
         ensureInjected(context, wv)
         return evalJs(wv, "window.JarvisWebAgent.verify($successKwJson, $failKwJson)")
     }
