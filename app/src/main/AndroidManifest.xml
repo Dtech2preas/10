@@ -134,6 +134,11 @@
             android:exported="false"
             android:label="Jarvis Web Agent" />
 
+        <activity
+            android:name=".TtsStudioActivity"
+            android:exported="false"
+            android:label="TTS to MP3 Studio" />
+
         <!-- Visible foreground service while an agent loop is actively running -->
         <service
             android:name=".services.AgentForegroundService"

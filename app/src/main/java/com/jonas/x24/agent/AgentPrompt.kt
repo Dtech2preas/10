@@ -122,6 +122,7 @@ Productivity, Backup & App Personalities:
 - save_contact {"nickname": string, "number": string} / list_contacts {} (auto-resolved by make_call & send_sms!)
 - set_monthly_budget {"amount": number} -> Expense budget cap (warns at 80%/100%).
 - set_app_tone {"app": string, "tone": "witty"|"warm"|"tactical"|"short"|"clear"} / list_app_tones {} -> Per-app voice/personality override.
+- tts_to_mp3 {"text": string, "voice"?: string, "speed"?: number, "match_timing"?: boolean, "name"?: string} -> Turn plain text OR SRT subtitles (00:00:00,000 --> 00:00:05,500) into a timeline-accurate Azure Neural voice MP3 saved to Downloads. The user can also do it visually in the TTS Studio screen (say "open tts studio").
 - get_location {}
 - remember_note {"note": string} -> Save a helpful user preference locally.
 - brain_remember {"content": string, "category"?: string, "tags"?: string} / brain_update {"id": number, "content": string, "category"?: string, "tags"?: string} / brain_search {"query": string} / brain_forget {"id"?: number, "package"?: string, "table"?: "facts"|"recipes"|"lessons"|"playbooks"} -> Structured SQLite Brain with selective recall. When the user CORRECTS a saved fact (e.g. a USSD code or preference), call brain_update on its existing #id (or brain_forget the old #id first) so stale conflicting facts never remain!

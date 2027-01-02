@@ -117,6 +117,16 @@ class HelpActivity : AppCompatActivity() {
             )
         ),
         HelpSection(
+            "TTS → MP3 Studio (v4.3)",
+            listOf(
+                "• Tap the 🎙 TTS→MP3 pill on the home screen (or say \"open tts studio\" / \"text to mp3\").",
+                "• Paste plain text OR SRT subtitles (00:00:00,000 --> 00:00:05,500) — or import a .txt/.srt file.",
+                "• Pick any Azure Neural voice (your current Jarvis voice is the default) and a speed.",
+                "• \"Match subtitle timing\" inserts silence so every line starts on its timestamp, and auto speeds up a line that is too long for its slot.",
+                "• The finished .mp3 is saved straight into your Downloads folder."
+            )
+        ),
+        HelpSection(
             "Daily Life & Productivity Pack (v4.2)",
             listOf(
                 "• \"summarize my chats\" / \"chat digest\" — grouped unread WhatsApp/Telegram/SMS summary.",

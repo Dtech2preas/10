@@ -2,6 +2,7 @@ package com.jonas.x24.agent
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.os.BatteryManager
 import com.jonas.x24.commands.CommandManager
 import com.jonas.x24.services.x24AccessibilityService
@@ -95,6 +96,19 @@ object QuickCommands {
             return AppToneOverrides.setOverride(context, m.groupValues[1], m.groupValues[2]).second
         }
         if (norm in setOf("app tones", "voice overrides")) return AppToneOverrides.formatList(context)
+
+        // TTS -> MP3 Studio launcher ($0, instant)
+        if (norm in setOf(
+                "tts studio", "open tts studio", "text to mp3", "text to voice", "text to speech studio",
+                "voiceover studio", "voice over studio", "make an mp3", "make a voiceover", "text to voice mp3"
+            )
+        ) {
+            val i = Intent(context, com.jonas.x24.TtsStudioActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(i)
+            return "Opened the TTS to MP3 Studio."
+        }
 
         // #19 Voice Macro listing
         if (norm in setOf("list macros", "my macros", "voice macros")) return MacroChains.formatList(context)

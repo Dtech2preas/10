@@ -1531,6 +1531,36 @@ class ToolRegistry(
 
             "list_app_tones" -> ToolResult(call.id, call.name, true, AppToneOverrides.formatList(context))
 
+            // --- TTS -> MP3 Studio (Azure Neural voice, SRT timeline aware, saves to Downloads) ---
+            "tts_to_mp3" -> {
+                var raw = call.getString("text")
+                val path = call.getString("file_path")
+                if (raw.isBlank() && path.isNotBlank()) {
+                    raw = try { java.io.File(path).readText() } catch (_: Exception) { "" }
+                    if (raw.isBlank()) {
+                        return ToolResult(
+                            call.id, call.name, false,
+                            "Couldn't read '$path' (no storage access). Pass the text directly, or open the TTS Studio and use its Import button."
+                        )
+                    }
+                }
+                if (raw.isBlank()) {
+                    ToolResult(call.id, call.name, false, "Missing 'text' (plain text or SRT subtitles) to convert.")
+                } else {
+                    val cues = TtsMp3Studio.planCues(raw)
+                    val res = TtsMp3Studio.generate(
+                        context,
+                        memory.loadConfig(),
+                        cues,
+                        call.getString("voice"),
+                        call.getFloat("speed", 1.0f),
+                        call.getBoolean("match_timing", true),
+                        call.getString("name")
+                    )
+                    ToolResult(call.id, call.name, res.ok, res.message)
+                }
+            }
+
             else -> ToolResult(call.id, call.name, false, "Unknown tool: ${call.name}")
         }
     }

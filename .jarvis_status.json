@@ -1,13 +1,13 @@
 {
   "project": "Jarvis (x24)",
-  "version": "4.2.4-jarvis",
+  "version": "4.3.0-jarvis",
   "latest_commit": "pending",
   "ci_status": "building",
-  "current_goal": "v4.2.4 Human Best-Friend Companion + Always-Alive Reactive Goal: unchained personal best-friend personality w/ playful banter & mock-threats, spontaneous life-moment check-ins (after midnight sleep roast, heat/battery tease, coding/doomscroll checks, morning/afternoon vibe checks) that auto-open mic on '?', Azure SSML styledegree warmth, and 'friend mode' voice trigger.",
+  "current_goal": "v4.3.0 TTS -> MP3 Studio: paste text or SRT (even flattened), pick any Azure Neural voice/speed, timeline-accurate MP3 (silent MP3 frames + auto speed-up for overlong cues) saved to Downloads. Entry points: home pill, 'open tts studio' voice command, tts_to_mp3 tool.",
   "next_steps": [
-    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.2.4-signed.apk."
+    "Wait for CI success and download ~/storage/downloads/Jarvis-v4.3.0-signed.apk."
   ],
   "known_bugs": [],
-  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.2.4-signed.apk",
-  "updated_at": "2026-12-29T09:27:00Z"
+  "apk_path": "/data/data/com.termux/files/home/storage/downloads/Jarvis-v4.3.0-signed.apk",
+  "updated_at": "2027-01-02T06:25:00Z"
 }

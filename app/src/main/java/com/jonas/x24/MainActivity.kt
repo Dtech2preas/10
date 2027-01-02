@@ -413,6 +413,9 @@ class MainActivity : AppCompatActivity(), AgentListener {
     private fun refreshDashboardPills() {
         try {
             llDashboardPills.removeAllViews()
+            addDashPill("🎙 TTS→MP3", "#1E293B", "#F9A8D4") {
+                startActivity(Intent(this, TtsStudioActivity::class.java))
+            }
             val st = com.jonas.x24.agent.BatteryThrottle.readState(this)
             val battText = String.format(
                 java.util.Locale.US,
